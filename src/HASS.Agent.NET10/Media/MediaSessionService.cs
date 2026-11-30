@@ -427,7 +427,12 @@ internal sealed class MediaSessionService : IDisposable
         // list for a moment and answers these with nothing.
         var mediaProperties = await session.TryGetMediaPropertiesAsync();
         var playbackInfo = session.GetPlaybackInfo();
-        var (duration, position) = TimelineOf(session.GetTimelineProperties());
+        var timeline = session.GetTimelineProperties();
+        var (duration, position) = TimelineOf(timeline);
+        if (timeline is not null)
+        {
+            position = PositionNow(position, duration, timeline.LastUpdatedTime, DateTimeOffset.UtcNow, IsPlaying(playbackInfo), playbackInfo?.PlaybackRate);
+        }
 
         return new MediaStateMessage
         {
@@ -466,6 +471,28 @@ internal sealed class MediaSessionService : IDisposable
         return timeline is null
             ? (0, 0)
             : (Math.Max(0, (timeline.EndTime - timeline.StartTime).TotalSeconds), Math.Max(0, timeline.Position.TotalSeconds));
+    }
+
+    /// <summary>
+    /// Where the playback is now, in seconds. Windows gives the position as it was when the
+    /// app last reported it, and many apps (browsers among them) report only on play, pause
+    /// and seek: sent as it is every cycle, Home Assistant's progress bar jumps back to that
+    /// old point again and again. So while it plays, the time since that report is added, at
+    /// the speed the app plays at. An app that gave no time of report, or one from the future,
+    /// keeps the position it gave.
+    /// </summary>
+    internal static double PositionNow(double position, double duration, DateTimeOffset reportedAt, DateTimeOffset now, bool playing, double? playbackRate)
+    {
+        // An app that never set the time leaves it at the start of Windows' calendar (1601).
+        if (!playing || reportedAt.Year < 2000 || reportedAt >= now)
+        {
+            return position;
+        }
+
+        var rate = playbackRate is > 0 ? playbackRate.Value : 1;
+        var current = position + (now - reportedAt).TotalSeconds * rate;
+
+        return Math.Round(duration > 0 ? Math.Min(current, duration) : current, 3);
     }
 
     private MediaPlayer CreateLocalPlayer()
