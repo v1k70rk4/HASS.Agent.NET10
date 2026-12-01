@@ -2,6 +2,16 @@
 
 Every release of HASS.Agent .NET10, newest first. The downloads are on the [releases page](https://github.com/v1k70rk4/HASS.Agent.NET10/releases).
 
+## 10.14.1-beta.2
+
+> **Beta.** Out on the beta channel: tick **Beta updates** under **About → Update settings** to be offered the beta, or take it from the [releases page](https://github.com/v1k70rk4/HASS.Agent.NET10/releases). The current stable release is **10.14.0**, below.
+
+The second beta of 10.14.1: the media player's progress bar in Home Assistant follows the playback. Everything from beta.1 is in it. Built on .NET 10.0.15, as 10.14.0. Works with the Home Assistant integration **10.6.7** or newer; the integration **10.14.0** is still the one for it. Signed release.
+
+- **Fixed: the media player's progress bar in Home Assistant kept jumping back.** Windows gives the position of a track as it was when the app that plays it last reported it, and many apps, browsers among them, report only on play, pause and seek. HASS.Agent sent that old position every two seconds, so the bar in Home Assistant moved on for a moment and then jumped back to the last pause or seek point. What is sent now is where the playback is at that moment, at the speed the app plays at. Nothing changes in the integration. Reported in [#236](https://github.com/v1k70rk4/HASS.Agent.NET10/issues/236).
+
+Beta.1, below, is in it: the fix for the network and drive speeds read from LibreHardwareMonitor.
+
 ## 10.14.1-beta.1
 
 > **Beta.** Out on the beta channel: tick **Beta updates** under **About → Update settings** to be offered the beta, or take it from the [releases page](https://github.com/v1k70rk4/HASS.Agent.NET10/releases). The current stable release is **10.14.0**, below.

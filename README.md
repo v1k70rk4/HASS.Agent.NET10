@@ -2,7 +2,7 @@
 
 ![Windows](https://img.shields.io/badge/Windows-10%202004%2B%20%7C%2011-0078D4?logo=windows&logoColor=white)
 ![.NET](https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet&logoColor=white)
-![Version](https://img.shields.io/badge/version-10.14.1--beta.1-orange)
+![Version](https://img.shields.io/badge/version-10.14.1--beta.2-orange)
 ![Home Assistant](https://img.shields.io/badge/Home%20Assistant-MQTT%20%7C%20WebSocket%20API-41BDF5?logo=homeassistant&logoColor=white)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/15316/badge)](https://www.bestpractices.dev/projects/15316)
@@ -26,7 +26,7 @@ It is designed for Windows PCs you want to observe and control from Home Assista
 
 The .NET10 line starts at **version 10.0.0**. The classic client is a separate program: if you want to stay with it, it is still available from its own project, and the integration keeps a [`legacy` branch](https://github.com/v1k70rk4/HASS.Agent.NET10-Integration/tree/legacy) for it. Thinking about switching? See [Coming from HASS.Agent](docs/getting-started/migrating.md).
 
-> **Stable:** [10.14.0](https://github.com/v1k70rk4/HASS.Agent.NET10/releases/latest) &nbsp;·&nbsp; **Beta:** [10.14.1-beta.1](https://github.com/v1k70rk4/HASS.Agent.NET10/releases/tag/v10.14.1-beta.1) &nbsp;·&nbsp; [What changed](#what-changed) &nbsp;·&nbsp; [Full changelog](CHANGELOG.md)
+> **Stable:** [10.14.0](https://github.com/v1k70rk4/HASS.Agent.NET10/releases/latest) &nbsp;·&nbsp; **Beta:** [10.14.1-beta.2](https://github.com/v1k70rk4/HASS.Agent.NET10/releases/tag/v10.14.1-beta.2) &nbsp;·&nbsp; [What changed](#what-changed) &nbsp;·&nbsp; [Full changelog](CHANGELOG.md)
 
 ---
 
@@ -176,11 +176,17 @@ No telemetry, analytics, or usage data is collected or transmitted.
 
 ## What Changed
 
-### 10.14.1-beta.1
+### 10.14.1-beta.2
 
 > **Beta.** Out on the beta channel: tick **Beta updates** under **About → Update settings** to be offered the beta, or take it from the [releases page](https://github.com/v1k70rk4/HASS.Agent.NET10/releases). The current stable release is **10.14.0**, below.
 
-The first beta of 10.14.1: a fix for the network and drive speeds read from LibreHardwareMonitor. Built on .NET 10.0.15, as 10.14.0. Works with the Home Assistant integration **10.6.7** or newer; the integration **10.14.0** is still the one for it. Signed release.
+The second beta of 10.14.1: the media player's progress bar in Home Assistant follows the playback. Everything from beta.1 is in it. Built on .NET 10.0.15, as 10.14.0. Works with the Home Assistant integration **10.6.7** or newer; the integration **10.14.0** is still the one for it. Signed release.
+
+**New since beta.1**
+
+- **Fixed: the media player's progress bar in Home Assistant kept jumping back.** Windows gives the position of a track as it was when the app that plays it last reported it, and many apps, browsers among them, report only on play, pause and seek. HASS.Agent sent that old position every two seconds, so the bar in Home Assistant moved on for a moment and then jumped back to the last pause or seek point. What is sent now is where the playback is at that moment, at the speed the app plays at. Nothing changes in the integration. Reported in [#236](https://github.com/v1k70rk4/HASS.Agent.NET10/issues/236).
+
+**From beta.1**
 
 - **Fixed: a network or drive speed read from LibreHardwareMonitor.** LibreHardwareMonitor shows a speed in KB/s below 1 MB/s and in MB/s above it, and the custom sensor passed on the number without the unit: a sensor made while the adapter was idle reported a download of 43 MB/s as 43, less than a slow one. The sensor now reports the speed in its own unit. A sensor made before keeps its unit and reports the right number; a new one gets `MB/s`, which Home Assistant knows as a data rate, so the unit can be changed on the entity. The number is counted as Home Assistant counts it (1 MB/s is 1 000 000 B/s), about 5% above what LibreHardwareMonitor shows, which counts in 1024s. More in [Custom sensors](docs/sensors/custom.md#lhm-librehardwaremonitor).
 - **Libraries**: WebView2 1.0.4370.26.
