@@ -431,7 +431,7 @@ internal sealed class MediaSessionService : IDisposable
         var (duration, position) = TimelineOf(timeline);
         if (timeline is not null)
         {
-            position = PositionNow(position, duration, timeline.LastUpdatedTime, DateTimeOffset.UtcNow, IsPlaying(playbackInfo), playbackInfo?.PlaybackRate);
+            position = PositionNow(position, timeline.EndTime.TotalSeconds, timeline.LastUpdatedTime, DateTimeOffset.UtcNow, IsPlaying(playbackInfo), playbackInfo?.PlaybackRate);
         }
 
         return new MediaStateMessage
@@ -481,7 +481,9 @@ internal sealed class MediaSessionService : IDisposable
     /// the speed the app plays at. An app that gave no time of report, or one from the future,
     /// keeps the position it gave.
     /// </summary>
-    internal static double PositionNow(double position, double duration, DateTimeOffset reportedAt, DateTimeOffset now, bool playing, double? playbackRate)
+    /// <param name="end">The end of the track on the scale the position is on (the timeline's
+    /// end, not its length: the two differ when the timeline does not start at zero).</param>
+    internal static double PositionNow(double position, double end, DateTimeOffset reportedAt, DateTimeOffset now, bool playing, double? playbackRate)
     {
         // An app that never set the time leaves it at the start of Windows' calendar (1601).
         if (!playing || reportedAt.Year < 2000 || reportedAt >= now)
@@ -492,7 +494,9 @@ internal sealed class MediaSessionService : IDisposable
         var rate = playbackRate is > 0 ? playbackRate.Value : 1;
         var current = position + (now - reportedAt).TotalSeconds * rate;
 
-        return Math.Round(duration > 0 ? Math.Min(current, duration) : current, 3);
+        // Not past the end. A timeline with no end (a stream), or a position that is past it
+        // already, has nothing to stop at: stopping there would move the position back.
+        return Math.Round(end > 0 && end >= position ? Math.Min(current, end) : current, 3);
     }
 
     private MediaPlayer CreateLocalPlayer()

@@ -46,6 +46,27 @@ public sealed class MediaPositionTests
     }
 
     [Fact]
+    public void A_track_at_its_end_stays_there()
+    {
+        Assert.Equal(240, MediaSessionService.PositionNow(240, 240, Now.AddSeconds(-60), Now, playing: true, playbackRate: 1));
+    }
+
+    [Fact]
+    public void A_timeline_that_does_not_start_at_zero_ends_at_its_end_not_at_its_length()
+    {
+        // From 100 s to 200 s, reported at 120 s: the length is 100 s, and stopping at the
+        // length would move the position back from 120 to 100.
+        Assert.Equal(130, MediaSessionService.PositionNow(120, 200, Now.AddSeconds(-10), Now, playing: true, playbackRate: 1));
+        Assert.Equal(200, MediaSessionService.PositionNow(120, 200, Now.AddSeconds(-95), Now, playing: true, playbackRate: 1));
+    }
+
+    [Fact]
+    public void A_position_that_is_past_the_end_already_is_not_moved_back()
+    {
+        Assert.Equal(260, MediaSessionService.PositionNow(250, 240, Now.AddSeconds(-10), Now, playing: true, playbackRate: 1));
+    }
+
+    [Fact]
     public void A_stream_with_no_length_is_not_cut_off()
     {
         Assert.Equal(90, MediaSessionService.PositionNow(30, 0, Now.AddSeconds(-60), Now, playing: true, playbackRate: 1));
