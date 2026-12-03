@@ -256,8 +256,17 @@ internal sealed class MediaSessionService : IDisposable
         StopAsync().GetAwaiter().GetResult();
     }
 
+    /// <summary>
+    /// Whether a round of the monitor that failed is worth a warning. A session that is just
+    /// closing can fail a call where it mostly answers with nothing, and the next round, two
+    /// seconds on, no longer sees it: one failure alone goes to the debug log. One that comes
+    /// again right after is warned of, once for as long as it lasts.
+    /// </summary>
+    internal static bool WarnsOfFailure(int failuresInARow) => failuresInARow == 2;
+
     private async Task MonitorAsync(CancellationToken cancellationToken)
     {
+        var failures = 0;
         while (!cancellationToken.IsCancellationRequested)
         {
             try
@@ -286,12 +295,22 @@ internal sealed class MediaSessionService : IDisposable
                         await _publishThumbnail(thumbnail is null ? null : await ShrinkThumbnailAsync(thumbnail, _log));
                     }
                 }
+
+                failures = 0;
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 // With the kind and the place: this is a failure that comes once in a long while,
                 // and its message alone ("Object reference not set...") does not tell which call it was.
-                _log.Warning($"Unable to publish media state: {ex.GetType().Name} in {ExceptionPlace.Of(ex)}: {ex.Message}");
+                var failure = $"Unable to publish media state: {ExceptionPlace.Describe(ex)}";
+                if (WarnsOfFailure(++failures))
+                {
+                    _log.Warning(failure);
+                }
+                else
+                {
+                    _log.Debug(failure);
+                }
             }
 
             await Task.Delay(TimeSpan.FromSeconds(2), cancellationToken);

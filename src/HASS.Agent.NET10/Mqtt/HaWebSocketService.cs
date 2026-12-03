@@ -43,6 +43,14 @@ internal sealed class HaWebSocketService : IDisposable
     private bool _ownCommands;
     private bool _approvalNoticeLogged;
 
+    // The integration's command for the cover of what plays (10.14.1+).
+    internal const string MediaThumbnailCommand = "hass_agent/media_thumbnail";
+
+    // The commands that take a picture, as the integration named them in its answer to the
+    // subscription (10.14.1+). An older one names none.
+    private static readonly IReadOnlySet<string> NoCommands = new HashSet<string>();
+    private IReadOnlySet<string> _integrationCommands = NoCommands;
+
     // Requests made while the receive loop runs: their result comes in through HandleMessage.
     private readonly ConcurrentDictionary<int, TaskCompletionSource<JsonElement>> _pending = new();
 
@@ -105,6 +113,7 @@ internal sealed class HaWebSocketService : IDisposable
         _messageId = 0;
         _commandSubscriptionId = null;
         _ownCommands = false;
+        _integrationCommands = NoCommands;
         _approvalNoticeLogged = false;
         TokenUser = null;
         _connectedUrl = null;
@@ -264,26 +273,23 @@ internal sealed class HaWebSocketService : IDisposable
             return;
         }
 
-        if (_ownCommands)
-        {
-            await SendWithIdAsync(id => new
-            {
-                id,
-                type = "hass_agent/fire",
-                event_type = eventType,
-                event_data = eventData
-            }, cancellationToken);
-            return;
-        }
-
-        await SendWithIdAsync(id => new
-        {
-            id,
-            type = "fire_event",
-            event_type = eventType,
-            event_data = eventData
-        }, cancellationToken);
+        await SendWithIdAsync(id => EventMessage(id, eventType, eventData, _ownCommands), cancellationToken);
     }
+
+    /// <summary>
+    /// The message that puts an event on the bus: through the integration's own command where
+    /// it has one, through Home Assistant's fire_event (an administrator's token) where not.
+    /// </summary>
+    internal static object EventMessage(int id, string eventType, object eventData, bool ownCommands) => new
+    {
+        id,
+        type = ownCommands ? "hass_agent/fire" : "fire_event",
+        event_type = eventType,
+        event_data = eventData
+    };
+
+    /// <summary>The message as it goes out: a value that is null is left out.</summary>
+    internal static string ToJson(object message) => JsonSerializer.Serialize(message, JsonOptions);
 
     /// <summary>Publishes a device discovery payload as a hass_agent_device_update event.</summary>
     public async Task PublishDeviceDiscoveryAsync(object discoveryPayload, CancellationToken cancellationToken)
@@ -327,15 +333,56 @@ internal sealed class HaWebSocketService : IDisposable
         }, cancellationToken);
     }
 
-    /// <summary>Publishes a media thumbnail as a base64 hass_agent_media_thumbnail event.</summary>
+    /// <summary>Hands the cover of what plays to this PC's media player; none takes the cover off.</summary>
     public async Task PublishMediaThumbnailAsync(byte[]? thumbnail, CancellationToken cancellationToken)
     {
-        var base64 = thumbnail is { Length: > 0 } ? Convert.ToBase64String(thumbnail) : null;
-        await FireEventAsync("hass_agent_media_thumbnail", new
+        if (!IsConnected)
         {
-            serial_number = _settings.SerialNumber,
-            thumbnail = base64
-        }, cancellationToken);
+            return;
+        }
+
+        await SendWithIdAsync(
+            id => MediaThumbnailMessage(id, _settings.SerialNumber, thumbnail, _integrationCommands, _ownCommands),
+            cancellationToken);
+    }
+
+    /// <summary>
+    /// The message that carries a cover, in base64. Through the integration's command for it
+    /// when the integration named one (10.14.1+): as an event on the bus, Home Assistant's
+    /// recorder takes the cover for something to store, warns in the log about each one over
+    /// 32 KB, which most are, and keeps the smaller ones in its database. An older
+    /// integration only knows the event.
+    /// </summary>
+    internal static object MediaThumbnailMessage(
+        int id, string serialNumber, byte[]? thumbnail, IReadOnlySet<string> integrationCommands, bool ownCommands)
+    {
+        var base64 = thumbnail is { Length: > 0 } ? Convert.ToBase64String(thumbnail) : null;
+        if (integrationCommands.Contains(MediaThumbnailCommand))
+        {
+            return new { id, type = MediaThumbnailCommand, serial_number = serialNumber, thumbnail = base64 };
+        }
+
+        return EventMessage(
+            id, "hass_agent_media_thumbnail", new { serial_number = serialNumber, thumbnail = base64 }, ownCommands);
+    }
+
+    /// <summary>
+    /// The commands the integration named in its answer to the subscription. One before
+    /// 10.14.1 answers with nothing, and has none of them.
+    /// </summary>
+    internal static IReadOnlySet<string> CommandsOf(JsonElement? subscribed)
+    {
+        if (subscribed is not { ValueKind: JsonValueKind.Object } answer
+            || !answer.TryGetProperty("commands", out var commands)
+            || commands.ValueKind != JsonValueKind.Array)
+        {
+            return NoCommands;
+        }
+
+        return commands.EnumerateArray()
+            .Where(command => command.ValueKind == JsonValueKind.String)
+            .Select(command => command.GetString()!)
+            .ToHashSet(StringComparer.Ordinal);
     }
 
     /// <summary>
@@ -669,11 +716,12 @@ internal sealed class HaWebSocketService : IDisposable
             type = "hass_agent/subscribe",
             serial_number = _settings.SerialNumber
         }, cancellationToken);
-        var (ok, code, message, _) = await ReadResultAsync(ownId, cancellationToken);
+        var (ok, code, message, subscribed) = await ReadResultAsync(ownId, cancellationToken);
         if (ok)
         {
             _commandSubscriptionId = ownId;
             _ownCommands = true;
+            _integrationCommands = CommandsOf(subscribed);
             _log.Info("HA WebSocket subscribed to this PC's commands (the token's user need not be an administrator).");
             return;
         }
@@ -1107,7 +1155,7 @@ internal sealed class HaWebSocketService : IDisposable
 
     private static async Task SendAsync(ClientWebSocket ws, object payload, CancellationToken cancellationToken)
     {
-        var json = JsonSerializer.Serialize(payload, JsonOptions);
+        var json = ToJson(payload);
         var bytes = Encoding.UTF8.GetBytes(json);
         await ws.SendAsync(bytes, WebSocketMessageType.Text, endOfMessage: true, cancellationToken);
     }
