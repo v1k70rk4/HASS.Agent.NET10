@@ -220,8 +220,8 @@
       },
       "System.Management": {
         "type": "Transitive",
-        "resolved": "10.0.15",
-        "contentHash": "U21LynVbH2ayLFLTqlLnd3hx52Fe/acpCXO4BAUIqfWs8CwFWT0zxlg8WR2+LZ7zcLgi/d08eq7rp4iLMMt+4w=="
+        "resolved": "10.0.16",
+        "contentHash": "x6pnKN/1OSWUGo5PHHvu6ataKhHfUmAEZMfjrlvyF7y7bOIdOXhEXDDHOo47LfzS2QMO+sjdghMwr7hjlUTy4Q=="
       },
       "System.Numerics.Tensors": {
         "type": "Transitive",
@@ -240,8 +240,8 @@
       },
       "System.ServiceProcess.ServiceController": {
         "type": "Transitive",
-        "resolved": "10.0.15",
-        "contentHash": "F76lv6rSZM/tooJREAFeq9RUPEyW48ubG4co8oPN1RBG/h/Ob7dUjQfLRhaApCWqwhAeIPxzAHIPrUkE2eatzg=="
+        "resolved": "10.0.16",
+        "contentHash": "EWa8OLhEQfLMfAfPlGvZZeahZCmNB4FMbXf75gpsZO1QX9w3V2v0sNujKkFB4Kh20qmhGCU0OeY4Vt4BqeMcMA=="
       },
       "Tmds.LibC": {
         "type": "Transitive",
@@ -332,8 +332,8 @@
           "Microsoft.Web.WebView2": "[1.0.4370.26, )",
           "NAudio": "[3.3.0, )",
           "Sendspin.SDK": "[10.1.0, )",
-          "System.Management": "[10.0.15, )",
-          "System.ServiceProcess.ServiceController": "[10.0.15, )"
+          "System.Management": "[10.0.16, )",
+          "System.ServiceProcess.ServiceController": "[10.0.16, )"
         }
       }
     }

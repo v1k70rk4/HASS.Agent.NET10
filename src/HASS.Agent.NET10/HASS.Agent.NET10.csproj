@@ -60,8 +60,8 @@
     <!-- The Sendspin player (Media/Sendspin). Pinned: a major version of the SDK follows the
          protocol and has broken its API before, so it is taken up on purpose, not by a range. -->
     <PackageReference Include="Sendspin.SDK" Version="10.1.0" />
-    <PackageReference Include="System.Management" Version="10.0.15" />
-    <PackageReference Include="System.ServiceProcess.ServiceController" Version="10.0.15" />
+    <PackageReference Include="System.Management" Version="10.0.16" />
+    <PackageReference Include="System.ServiceProcess.ServiceController" Version="10.0.16" />
   </ItemGroup>
 
   <!-- The WebView2 package references its WPF control as well; this is a WinForms app, and the
