@@ -2,9 +2,30 @@
 
 Every release of HASS.Agent .NET10, newest first. The downloads are on the [releases page](https://github.com/v1k70rk4/HASS.Agent.NET10/releases).
 
-## 10.14.1-beta.2
+## 10.14.1
 
-> **Beta.** Out on the beta channel: tick **Beta updates** under **About → Update settings** to be offered the beta, or take it from the [releases page](https://github.com/v1k70rk4/HASS.Agent.NET10/releases). The current stable release is **10.14.0**, below.
+Fixes for the media player and for the speeds read from LibreHardwareMonitor: the progress bar in Home Assistant follows the playback, over the HA API the cover of what plays stays off Home Assistant's event bus, and a network or drive speed is reported in its own unit. Built on .NET 10.0.16, the .NET security update of December. Works with the Home Assistant integration **10.6.7** or newer; the integration **10.14.1** is out at the same time. Signed release.
+
+**Media player**
+
+- **Fixed: the media player's progress bar in Home Assistant kept jumping back.** Windows gives the position of a track as it was when the app that plays it last reported it, and many apps, browsers among them, report only on play, pause and seek. HASS.Agent sent that old position every two seconds, so the bar in Home Assistant moved on for a moment and then jumped back to the last pause or seek point. What is sent now is where the playback is at that moment, at the speed the app plays at. Reported in [#236](https://github.com/v1k70rk4/HASS.Agent.NET10/issues/236).
+- **Over the HA API the cover of what plays stays off Home Assistant's event bus.** The cover went out as an event, and Home Assistant's recorder takes every event for one to store: for each cover over 32 KB it wrote `Event data for hass_agent_media_thumbnail exceed maximum size of 32768 bytes` in Home Assistant's log, and it kept the smaller ones in its database. The app hands the cover to the integration with a command now, as it does a screenshot. This takes the integration 10.14.1; with an older one the cover goes as before. Nothing changes over MQTT.
+- **A media player that is just closing no longer leaves a warning that ends in nothing.** When an app that plays something closes, Windows can fail a call with a code and no text, and the log had `Unable to publish media state: COMException in MediaSessionService.BuildStateMessageAsync:` with nothing after it. The line names the code now, and a failure that is gone two seconds later is not a warning any more.
+
+**Sensors**
+
+- **Fixed: a network or drive speed read from LibreHardwareMonitor.** LibreHardwareMonitor shows a speed in KB/s below 1 MB/s and in MB/s above it, and the custom sensor passed on the number without the unit: a sensor made while the adapter was idle reported a download of 43 MB/s as 43, less than a slow one. The sensor now reports the speed in its own unit. A sensor made before keeps its unit and reports the right number; a new one gets `MB/s`, which Home Assistant knows as a data rate, so the unit can be changed on the entity. The number is counted as Home Assistant counts it (1 MB/s is 1 000 000 B/s), about 5% above what LibreHardwareMonitor shows, which counts in 1024s. More in [Custom sensors](docs/sensors/custom.md#lhm-librehardwaremonitor).
+
+**Translations and libraries**
+
+- **Italian**: a feature that is off is *disattivata*, like its *Attiva* and *Disattiva* buttons, by @lollox80 in [#239](https://github.com/v1k70rk4/HASS.Agent.NET10/pull/239), thank you!
+- **Built on .NET 10.0.16** (SDK 10.0.405), the .NET security update of December. Windows Update does not patch the runtime inside the app, so this release is how its fixes reach it. Two of them are in how .NET reads JSON, and the app reads JSON in every message from Home Assistant and from the MQTT broker (CVE-2026-136570, CVE-2026-128145): a crafted message could have used up memory or processor time. The rest are in parts the app is not known to reach.
+- **Libraries**: WebView2 1.0.4370.26, and the 10.0.16 builds of the two System packages.
+
+**The betas before it**, with their notes as they were:
+
+<details markdown="1">
+<summary><b>10.14.1-beta.2</b>: the media player's progress bar follows the playback</summary>
 
 The second beta of 10.14.1: the media player's progress bar in Home Assistant follows the playback. Everything from beta.1 is in it. Built on .NET 10.0.15, as 10.14.0. Works with the Home Assistant integration **10.6.7** or newer; the integration **10.14.0** is still the one for it. Signed release.
 
@@ -12,14 +33,17 @@ The second beta of 10.14.1: the media player's progress bar in Home Assistant fo
 
 Beta.1, below, is in it: the fix for the network and drive speeds read from LibreHardwareMonitor.
 
-## 10.14.1-beta.1
+</details>
 
-> **Beta.** Out on the beta channel: tick **Beta updates** under **About → Update settings** to be offered the beta, or take it from the [releases page](https://github.com/v1k70rk4/HASS.Agent.NET10/releases). The current stable release is **10.14.0**, below.
+<details markdown="1">
+<summary><b>10.14.1-beta.1</b>: a network or drive speed read from LibreHardwareMonitor</summary>
 
 The first beta of 10.14.1: a fix for the network and drive speeds read from LibreHardwareMonitor. Built on .NET 10.0.15, as 10.14.0. Works with the Home Assistant integration **10.6.7** or newer; the integration **10.14.0** is still the one for it. Signed release.
 
 - **Fixed: a network or drive speed read from LibreHardwareMonitor.** LibreHardwareMonitor shows a speed in KB/s below 1 MB/s and in MB/s above it, and the custom sensor passed on the number without the unit: a sensor made while the adapter was idle reported a download of 43 MB/s as 43, less than a slow one. The sensor now reports the speed in its own unit. A sensor made before keeps its unit and reports the right number; a new one gets `MB/s`, which Home Assistant knows as a data rate, so the unit can be changed on the entity. The number is counted as Home Assistant counts it (1 MB/s is 1 000 000 B/s), about 5% above what LibreHardwareMonitor shows, which counts in 1024s. More in [Custom sensors](docs/sensors/custom.md#lhm-librehardwaremonitor).
 - **Libraries**: WebView2 1.0.4370.26.
+
+</details>
 
 ## 10.14.0
 
