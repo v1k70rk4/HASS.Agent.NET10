@@ -94,9 +94,9 @@ A program felülete magyar: magyar Windowson magától így indul, máskülönbe
 
 Kell hozzá Windows 11 vagy Windows 10 (2004-es vagy újabb, x64), Home Assistant 2026.6 vagy újabb, és egy MQTT-bróker **vagy** a Home Assistant WebSocket API-ja. Az utóbbihoz nem kell bróker, és távolról is működik, például a Nabu Casán át.
 
-1. **Az integráció.** A Home Assistantban nyisd meg a **Beállítások → Közösségi tár** oldalt (a 2026.11 előtti Home Assistantban ez a HACS), keresd meg a **HASS.Agent** integrációt, töltsd le, és indítsd újra a Home Assistantot.
+1. **Az integráció.** A Home Assistantban nyisd meg a **Beállítások → Marketplace** oldalt (a 2026.11 előtti Home Assistantban ez a HACS), keresd meg a **HASS.Agent** integrációt, töltsd le, és indítsd újra a Home Assistantot.
 
-    [![Az integráció megnyitása a Home Assistant Közösségi tárában.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=v1k70rk4&repository=HASS.Agent.NET10-Integration&category=integration)
+    [![Az integráció megnyitása a Home Assistant Marketplace-ben.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=v1k70rk4&repository=HASS.Agent.NET10-Integration&category=integration)
 
 2. **A Windows-program.** Telepítsd wingettel, vagy töltsd le az aláírt telepítőt a [kiadások oldaláról](https://github.com/v1k70rk4/HASS.Agent.NET10/releases/latest):
 
