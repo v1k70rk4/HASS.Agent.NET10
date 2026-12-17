@@ -1399,9 +1399,7 @@ internal sealed class MqttCompanionService : IDisposable
 
                 if (ShouldPublishSystemSensors() && _systemMetricsService is not null)
                 {
-                    systemSensorsTask = Task.Run(
-                        () => PublishSystemSensorsLoopAsync(connectionCts.Token),
-                        connectionCts.Token);
+                    systemSensorsTask = RunSensorLoop(PublishSystemSensorsLoopAsync, connectionCts.Token);
                 }
 
                 updateTask = Task.Run(
@@ -1601,7 +1599,7 @@ internal sealed class MqttCompanionService : IDisposable
         Task? sensorTask = null;
         if (ShouldPublishSystemSensors() && _systemMetricsService is not null)
         {
-            sensorTask = Task.Run(() => PublishSystemSensorsViaWebSocketLoopAsync(wsCts.Token), wsCts.Token);
+            sensorTask = RunSensorLoop(PublishSystemSensorsViaWebSocketLoopAsync, wsCts.Token);
         }
 
         // Heartbeat: the WS transport has no broker Last Will, so the integration
@@ -2668,6 +2666,30 @@ internal sealed class MqttCompanionService : IDisposable
             : SensorPayloadFilter.WithoutDisabled(message, JsonOptions, _settings.BuiltInSensors, serviceRole);
     }
 
+    // The sensor loops that have not ended yet: one, unless a read is stuck.
+    private Task _sensorLoops = Task.CompletedTask;
+
+    /// <summary>
+    /// Runs the sensor loop of a connection. When the last connection's is still stuck in a
+    /// read, this one starts after it: the connection is up meanwhile, but two reads at once
+    /// would write over each other's values in the metrics service they share.
+    /// </summary>
+    internal Task RunSensorLoop(Func<CancellationToken, Task> loop, CancellationToken cancellationToken)
+    {
+        var before = _sensorLoops;
+        var running = Task.Run(async () =>
+        {
+            await before.WaitAsync(cancellationToken).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            cancellationToken.ThrowIfCancellationRequested();
+            await loop(cancellationToken);
+        }, cancellationToken);
+
+        // With the one before it, not in its place: should this connection end while it still
+        // waits, the next one has the stuck read to wait for too.
+        _sensorLoops = before.IsCompleted ? running : Task.WhenAll(before, running);
+        return running;
+    }
+
     private async Task PublishSystemSensorsLoopAsync(CancellationToken cancellationToken)
     {
         var intervals = new Dictionary<SensorPollingProfile, TimeSpan>
@@ -3346,7 +3368,7 @@ internal sealed class MqttCompanionService : IDisposable
         if (!await _publishLock.WaitAsync(PublishTimeout))
         {
             _log.Warning($"MQTT publish lock stuck >{PublishTimeout.TotalSeconds:0}s before {topic}; forcing reconnect.");
-            _forceReconnect = true;
+            ForceReconnect(client);
             return false;
         }
 
@@ -3361,7 +3383,7 @@ internal sealed class MqttCompanionService : IDisposable
             {
                 NoteSent(message, "threw");
                 _log.Warning($"MQTT publish to {topic} threw ({ex.GetType().Name}); forcing reconnect.");
-                _forceReconnect = true;
+                ForceReconnect(client);
                 return false;
             }
 
@@ -3373,7 +3395,7 @@ internal sealed class MqttCompanionService : IDisposable
                 NoteSent(message, "stuck");
                 _log.Warning($"MQTT publish to {topic} stuck >{PublishTimeout.TotalSeconds:0}s; forcing reconnect.");
                 _packetCheck?.Dump("publish-stuck");
-                _forceReconnect = true;
+                ForceReconnect(client);
                 return false;
             }
 
@@ -3388,13 +3410,25 @@ internal sealed class MqttCompanionService : IDisposable
                 NoteSent(message, "failed");
                 _log.Warning($"MQTT publish to {topic} failed ({ex.GetType().Name}: {ex.Message}); forcing reconnect.");
                 _packetCheck?.Dump("publish-failed");
-                _forceReconnect = true;
+                ForceReconnect(client);
                 return false;
             }
         }
         finally
         {
             _publishLock.Release();
+        }
+    }
+
+    /// <summary>
+    /// The connection loop is to connect again, when the client that failed is the one in use:
+    /// a publish left behind on an earlier one says nothing about the connection there is now.
+    /// </summary>
+    private void ForceReconnect(IMqttClient client)
+    {
+        if (ReferenceEquals(client, _client))
+        {
+            _forceReconnect = true;
         }
     }
 

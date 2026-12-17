@@ -168,6 +168,48 @@ public sealed class ConnectionLossTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task The_sensors_are_read_by_one_connection_at_a_time()
+    {
+        using var log = new FileLog(Path.Combine(_folder, "loops.log"));
+        var companion = new MqttCompanionService(
+            new CompanionSettings { SerialNumber = Serial }, new NullNotificationSink(), mediaSessionService: null, systemMetricsService: null,
+            systemCommandService: null!, CompanionRuntimeRole.App, log);
+        var reading = new TaskCompletionSource();
+        var read = new TaskCompletionSource();
+        var third = new TaskCompletionSource();
+
+        // The first connection's read is stuck when the connection goes. The second one comes
+        // and goes before the read is back.
+        using var firstConnection = new CancellationTokenSource();
+        _ = companion.RunSensorLoop(
+            _ =>
+            {
+                reading.SetResult();
+                return read.Task;
+            },
+            firstConnection.Token);
+        await reading.Task.WaitAsync(Patience, TestContext.Current.CancellationToken);
+        await firstConnection.CancelAsync();
+        using var secondConnection = new CancellationTokenSource();
+        var second = companion.RunSensorLoop(_ => throw new InvalidOperationException("read at the same time"), secondConnection.Token);
+        await secondConnection.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => second);
+
+        _ = companion.RunSensorLoop(
+            _ =>
+            {
+                third.SetResult();
+                return Task.CompletedTask;
+            },
+            TestContext.Current.CancellationToken);
+        await Task.Delay(TimeSpan.FromMilliseconds(500), TestContext.Current.CancellationToken);
+        Assert.False(third.Task.IsCompleted, "the third connection read while the first one's read was stuck");
+
+        read.SetException(new InvalidOperationException("the read failed in the end"));
+        await third.Task.WaitAsync(Patience, TestContext.Current.CancellationToken);
+    }
+
     private string LogIn(string name)
     {
         using var file = new FileStream(Path.Combine(_folder, name), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
