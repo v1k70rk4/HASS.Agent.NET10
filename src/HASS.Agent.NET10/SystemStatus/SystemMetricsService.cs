@@ -839,18 +839,31 @@ internal sealed class SystemMetricsService : IDisposable
     /// <summary>
     /// What a process wrote until it ended, or null when that took longer than the time given;
     /// it is ended then. Both pipes are read while it runs: one that fills up unread blocks the
-    /// process. And they are waited for no longer than the process: one it started and left
-    /// behind can hold them open long after it.
+    /// process. And its output is waited for no longer than the process: one it started and left
+    /// behind can hold the pipes open long after it. That one is let be, as the command may have
+    /// started it to stay; only the reads are given up.
     /// </summary>
-    internal static string? OutputOf(Process process, int timeoutMs)
+    internal static string? OutputOf(Process process, int timeoutMs) => OutputOf(process, timeoutMs, out _);
+
+    /// <param name="reads">The reads of the two pipes, for the tests: none may outlast the call.</param>
+    internal static string? OutputOf(Process process, int timeoutMs, out Task reads)
     {
+        using var givenUp = new CancellationTokenSource();
         var started = Environment.TickCount64;
-        var output = process.StandardOutput.ReadToEndAsync();
-        var error = process.StandardError.ReadToEndAsync();
-        if (process.WaitForExit(timeoutMs)
-            && Task.WaitAll([output, error], (int)Math.Max(0, timeoutMs - (Environment.TickCount64 - started))))
+        var output = process.StandardOutput.ReadToEndAsync(givenUp.Token);
+        var error = process.StandardError.ReadToEndAsync(givenUp.Token);
+        reads = Task.WhenAll(output, error);
+        try
         {
-            return output.Result;
+            if (process.WaitForExit(timeoutMs)
+                && output.Wait((int)Math.Max(0, timeoutMs - (Environment.TickCount64 - started))))
+            {
+                return output.Result;
+            }
+        }
+        finally
+        {
+            givenUp.Cancel();
         }
 
         try

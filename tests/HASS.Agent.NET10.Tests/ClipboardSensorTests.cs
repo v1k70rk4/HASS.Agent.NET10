@@ -36,14 +36,27 @@ public sealed class ClipboardSensorTests
         for (var attempt = 1; ; attempt++)
         {
             bool? expected = null;
-            var thread = new Thread(() => expected = Clipboard.ContainsText());
+            Exception? failure = null;
+            var thread = new Thread(() =>
+            {
+                try
+                {
+                    expected = Clipboard.ContainsText();
+                }
+                catch (Exception ex)
+                {
+                    // Another program had the clipboard open. Uncaught here, it would end the run.
+                    failure = ex;
+                }
+            });
             thread.SetApartmentState(ApartmentState.STA);
             thread.Start();
             thread.Join();
 
             var actual = SystemMetricsService.ReadClipboardTextAvailable();
-            if (actual == expected || attempt == 5)
+            if ((failure is null && actual == expected) || attempt == 5)
             {
+                Assert.Null(failure);
                 Assert.Equal(expected, actual);
                 return;
             }

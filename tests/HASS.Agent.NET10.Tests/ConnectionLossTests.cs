@@ -239,7 +239,7 @@ public sealed class ConnectionLossTests : IDisposable
     // It ends at once, and leaves one behind that holds its output open.
     [InlineData("echo 5& start /b ping -n 60 127.0.0.1", null)]
     [InlineData("echo 5", "5")]
-    public void A_process_is_not_waited_for_longer_than_the_time_given(string command, string? expected)
+    public async Task A_process_is_not_waited_for_longer_than_the_time_given(string command, string? expected)
     {
         using var process = Process.Start(new ProcessStartInfo("cmd.exe", $"/d /c {command}")
         {
@@ -250,9 +250,12 @@ public sealed class ConnectionLossTests : IDisposable
         })!;
         var watch = Stopwatch.StartNew();
 
-        var output = SystemMetricsService.OutputOf(process, timeoutMs: 4000);
+        var output = SystemMetricsService.OutputOf(process, timeoutMs: 4000, out var reads);
+        // However the reads ended, they have: they would hold a thread each.
+        await Task.WhenAny(reads, Task.Delay(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
 
         Assert.Equal(expected, output?.Trim());
+        Assert.True(reads.IsCompleted, "the pipes are still being read");
         Assert.InRange(watch.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(20));
     }
 
