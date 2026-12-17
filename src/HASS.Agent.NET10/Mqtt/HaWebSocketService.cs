@@ -22,7 +22,21 @@ internal sealed class HaWebSocketService : IDisposable
     public const string IntegrationDomain = "hass_agent";
     public const string MinimumIntegrationVersion = "10.6.7";
 
-    private static readonly TimeSpan HeartbeatInterval = TimeSpan.FromSeconds(30);
+    /// <summary>How often Home Assistant is asked whether it is still there.</summary>
+    internal TimeSpan HeartbeatInterval { get; init; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>How long connecting may take, from the first packet to the subscription.</summary>
+    internal TimeSpan ConnectPatience { get; init; } = TimeSpan.FromSeconds(60);
+
+    // After this many heartbeats in a row with nothing heard, the connection is given up.
+    private const int MaxUnansweredHeartbeats = 2;
+
+    // Every message that came in, whatever it was: what tells a live connection from one that
+    // is only still open on this side.
+    private int _messagesHeard;
+
+    // Why this side gave the connection up, for the log; null when it did not.
+    private volatile string? _givenUp;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -104,12 +118,28 @@ internal sealed class HaWebSocketService : IDisposable
 
     /// <summary>
     /// Connects to the HA WebSocket API, authenticates, and subscribes to command events.
-    /// Returns when the connection is ready to use.
+    /// Returns when the connection is ready to use, or fails: no step of it waits for ever for
+    /// a Home Assistant that took the connection and then says nothing.
     /// </summary>
     public async Task ConnectAsync(CancellationToken cancellationToken)
     {
+        using var patience = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        patience.CancelAfter(ConnectPatience);
+        try
+        {
+            await ConnectStepsAsync(patience.Token);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new TimeoutException($"Home Assistant did not answer in {ConnectPatience.TotalSeconds:0}s");
+        }
+    }
+
+    private async Task ConnectStepsAsync(CancellationToken cancellationToken)
+    {
         _ws?.Dispose();
         _ws = new ClientWebSocket();
+        _givenUp = null;
         _messageId = 0;
         _commandSubscriptionId = null;
         _ownCommands = false;
@@ -224,20 +254,27 @@ internal sealed class HaWebSocketService : IDisposable
                 {
                     message = await ReceiveMessageAsync(cancellationToken);
                 }
-                catch (OperationCanceledException)
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
                     throw;
                 }
-                catch (WebSocketException ex)
+                catch (Exception ex)
                 {
                     if (ex.Message == MessageTooBig)
                     {
                         _log.Warning($"HA WebSocket: {ex.Message}");
                     }
+                    else
+                    {
+                        _log.Info($"HA WebSocket connection lost: {_givenUp ?? ex.Message}");
+                    }
 
+                    // With nobody receiving any more it must not pass for a live connection.
+                    _ws?.Abort();
                     break;
                 }
 
+                Interlocked.Increment(ref _messagesHeard);
                 using (message)
                 {
                     try
@@ -1057,8 +1094,17 @@ internal sealed class HaWebSocketService : IDisposable
         }
     }
 
+    /// <summary>
+    /// Asks Home Assistant regularly whether it is still there, and gives the connection up when
+    /// nothing comes back. The socket alone does not tell: after a sleep, or behind a proxy, it
+    /// can stay open on this side with nobody at the other end, and what is sent is taken in
+    /// without an error. Giving it up ends the receive loop, and with it the connection.
+    /// </summary>
     private async Task HeartbeatLoopAsync(CancellationToken cancellationToken)
     {
+        var heard = Volatile.Read(ref _messagesHeard);
+        var unanswered = 0;
+        var asked = false;
         while (!cancellationToken.IsCancellationRequested && IsConnected)
         {
             await Task.Delay(HeartbeatInterval, cancellationToken);
@@ -1068,16 +1114,44 @@ internal sealed class HaWebSocketService : IDisposable
                 break;
             }
 
+            var heardNow = Volatile.Read(ref _messagesHeard);
+            unanswered = asked && heardNow == heard ? unanswered + 1 : 0;
+            heard = heardNow;
+            if (unanswered >= MaxUnansweredHeartbeats)
+            {
+                GiveUp($"Home Assistant did not answer {unanswered} heartbeats in a row");
+                break;
+            }
+
             try
             {
-                await SendWithIdAsync(id => new { id, type = "ping" }, cancellationToken);
+                // Not without a limit: with nobody at the other end a send can wait for ever,
+                // this one or the one before it that holds the lock. It counts as asked.
+                asked = true;
+                using var patience = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                patience.CancelAfter(HeartbeatInterval);
+                await SendWithIdAsync(id => new { id, type = "ping" }, patience.Token);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                _log.Debug("HA WebSocket heartbeat could not be sent in time.");
+            }
+            catch (OperationCanceledException)
+            {
+                break;
             }
             catch (Exception ex)
             {
-                _log.Warning($"HA WebSocket heartbeat failed: {ex.Message}");
+                GiveUp($"the heartbeat could not be sent ({ex.Message})");
                 break;
             }
         }
+    }
+
+    private void GiveUp(string reason)
+    {
+        _givenUp = reason;
+        _ws?.Abort();
     }
 
     private int NextId() => Interlocked.Increment(ref _messageId);

@@ -1,0 +1,161 @@
+using HASS.Agent.Companion.Configuration;
+using HASS.Agent.Companion.Http;
+using HASS.Agent.Companion.Logging;
+using HASS.Agent.Companion.Media;
+using HASS.Agent.Companion.Mqtt;
+using HASS.Agent.Companion.Runtime;
+
+namespace HASS.Agent.Companion.Tests;
+
+/// <summary>
+/// A HA API connection that is lost must be made again, whatever state it was lost in: one
+/// that is up but has nobody answering at the other end (a PC back from sleep), and one whose
+/// loss comes while Windows' media sessions do not answer.
+/// </summary>
+public sealed class ConnectionLossTests : IDisposable
+{
+    private const string Serial = "0123456789abcdef0123456789abcdef";
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(15);
+
+    // The companion waits ten seconds before it connects again.
+    private static readonly TimeSpan ReconnectPatience = TimeSpan.FromSeconds(40);
+
+    private readonly string _folder = Directory.CreateTempSubdirectory("hass-agent-loss-").FullName;
+
+    public void Dispose()
+    {
+        try
+        {
+            Directory.Delete(_folder, recursive: true);
+        }
+        catch (IOException)
+        {
+            // The log may still be held for a moment; the temp folder is cleaned by Windows.
+        }
+    }
+
+    [Fact]
+    public async Task A_Home_Assistant_that_stopped_answering_ends_the_connection()
+    {
+        await using var homeAssistant = new MadeUpHomeAssistant(subscribed: "null");
+        using var log = new FileLog(Path.Combine(_folder, "silent.log"));
+        using var client = new HaWebSocketService(SettingsFor(homeAssistant), log) { HeartbeatInterval = TimeSpan.FromMilliseconds(200) };
+        await client.ConnectAsync(TestContext.Current.CancellationToken);
+
+        homeAssistant.GoSilent();
+        await client.ReceiveLoopAsync(TestContext.Current.CancellationToken).WaitAsync(Patience, TestContext.Current.CancellationToken);
+
+        Assert.False(client.IsConnected);
+        Assert.Contains("HA WebSocket connection lost: Home Assistant did not answer 2 heartbeats in a row", LogIn("silent.log"));
+    }
+
+    [Fact]
+    public async Task A_Home_Assistant_that_says_nothing_from_the_start_fails_the_connecting()
+    {
+        await using var homeAssistant = new MadeUpHomeAssistant(subscribed: "null");
+        homeAssistant.GoSilent();
+        using var log = new FileLog(Path.Combine(_folder, "mute.log"));
+        using var client = new HaWebSocketService(SettingsFor(homeAssistant), log) { ConnectPatience = TimeSpan.FromSeconds(1) };
+
+        var connecting = client.ConnectAsync(TestContext.Current.CancellationToken);
+        await Task.WhenAny(connecting, Task.Delay(Patience, TestContext.Current.CancellationToken));
+
+        // A timeout, and not a cancellation, which would pass for the runtime being stopped.
+        Assert.True(connecting.IsCompleted, "still connecting");
+        var failure = await Assert.ThrowsAsync<TimeoutException>(() => connecting);
+        Assert.Equal("Home Assistant did not answer in 1s", failure.Message);
+        Assert.False(client.IsConnected);
+    }
+
+    [Fact]
+    public async Task A_Home_Assistant_that_answers_keeps_the_connection()
+    {
+        await using var homeAssistant = new MadeUpHomeAssistant(subscribed: "null");
+        using var log = new FileLog(Path.Combine(_folder, "answers.log"));
+        using var client = new HaWebSocketService(SettingsFor(homeAssistant), log) { HeartbeatInterval = TimeSpan.FromMilliseconds(200) };
+        await client.ConnectAsync(TestContext.Current.CancellationToken);
+
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        var receiving = client.ReceiveLoopAsync(stop.Token);
+        // Fifteen heartbeats, with nothing but the answers to them coming in.
+        var ended = await Task.WhenAny(receiving, Task.Delay(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken));
+
+        Assert.NotSame(receiving, ended);
+        Assert.True(client.IsConnected);
+
+        await stop.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => receiving);
+    }
+
+    [Fact]
+    public async Task A_lost_connection_is_made_again()
+    {
+        await using var homeAssistant = new MadeUpHomeAssistant(subscribed: "null");
+        using var log = new FileLog(Path.Combine(_folder, "again.log"));
+        using var companion = CompanionFor(homeAssistant, mediaSessions: null, log);
+
+        companion.Start();
+        Assert.Equal(1, await homeAssistant.SubscribedAsync(Patience));
+        homeAssistant.HangUp();
+
+        Assert.Equal(2, await homeAssistant.SubscribedAsync(ReconnectPatience));
+    }
+
+    [Fact]
+    public async Task A_lost_connection_is_made_again_when_the_media_monitor_does_not_stop()
+    {
+        await using var homeAssistant = new MadeUpHomeAssistant(subscribed: "null");
+        using var log = new FileLog(Path.Combine(_folder, "stuck.log"));
+        // Not disposed with a using: that is the very wait this is about.
+        var mediaSessions = new MediaSessionService(log, audioEndpoint: null!, new CompanionSettings());
+        // A monitor in a call into Windows that does not come back, not even when it is cancelled.
+        var callIntoWindows = new TaskCompletionSource();
+        mediaSessions.RunningAs(callIntoWindows.Task, new CancellationTokenSource());
+        var companion = CompanionFor(homeAssistant, mediaSessions, log);
+        try
+        {
+            companion.Start();
+            Assert.Equal(1, await homeAssistant.SubscribedAsync(Patience));
+            homeAssistant.HangUp();
+
+            Assert.Equal(2, await homeAssistant.SubscribedAsync(ReconnectPatience));
+            Assert.Contains("The media session monitor is stuck in a call into Windows", LogIn("stuck.log"));
+        }
+        finally
+        {
+            callIntoWindows.TrySetResult();
+            companion.Dispose();
+            mediaSessions.Dispose();
+        }
+    }
+
+    private string LogIn(string name)
+    {
+        using var file = new FileStream(Path.Combine(_folder, name), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var reader = new StreamReader(file);
+        return reader.ReadToEnd();
+    }
+
+    private static CompanionSettings SettingsFor(MadeUpHomeAssistant homeAssistant) =>
+        new() { SerialNumber = Serial, HaApiUrl = homeAssistant.Address };
+
+    private static MqttCompanionService CompanionFor(MadeUpHomeAssistant homeAssistant, MediaSessionService? mediaSessions, FileLog log)
+    {
+        var settings = SettingsFor(homeAssistant);
+        settings.MqttEnabled = false;
+        settings.HaApiEnabled = true;
+        settings.MqttMediaPlayerEnabled = false;
+        settings.MqttSystemSensorsEnabled = false;
+        settings.SettingsAccessDecided = true;
+        var companion = new MqttCompanionService(
+            settings, new NullNotificationSink(), mediaSessions, systemMetricsService: null,
+            systemCommandService: null!, CompanionRuntimeRole.App, log);
+
+        // An update check that has just been made: none goes out to GitHub from here.
+        var upToDate = new AppUpdateState(
+            "HASS.Agent .NET10", "10.14.1", "10.14.1", UpdateAvailable: false, ReleaseUrl: null, DownloadUrl: null,
+            AssetName: null, DateTimeOffset.UtcNow, Error: null);
+        Assert.True(companion.TryKeepUpdateResult(upToDate, settings.UpdateCheckOrigin(), DateTimeOffset.UtcNow));
+        return companion;
+    }
+}

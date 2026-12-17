@@ -112,6 +112,10 @@ internal sealed class MqttCompanionService : IDisposable
     // and drop the connection so the run loop reconnects.
     private static readonly TimeSpan PublishTimeout = TimeSpan.FromSeconds(10);
 
+    // Nor may the end of a connection: the next one is made only after its parts have stopped,
+    // and one that is stuck (in a call into Windows after a sleep) would hold that up for good.
+    private static readonly TimeSpan PartPatience = TimeSpan.FromSeconds(10);
+
     /// <summary>The largest MQTT message the app takes in: 1 MB.</summary>
     internal const int MaxIncomingPayload = 1024 * 1024;
     private static readonly TimeSpan PushDebounce = TimeSpan.FromMilliseconds(600);
@@ -1382,28 +1386,15 @@ internal sealed class MqttCompanionService : IDisposable
 
                 if (_role == CompanionRuntimeRole.App && _settings.MqttMediaPlayerEnabled && _mediaSessionService is not null)
                 {
-                    try
-                    {
-                        await _mediaSessionService.StartAsync(
-                            PublishMediaStateAsync,
-                            // A cover that does not fit is published as "no artwork" rather than
-                            // not at all, or the previous track's cover would stay on the card.
-                            thumbnail => PublishRawAsync(
-                                $"hass.agent/media_player/{TopicId}/thumbnail",
-                                ThumbnailFits(thumbnail, _brokerMaximumPacketSize) ? thumbnail : null,
-                                retain: false),
-                            connectionCts.Token);
-                    }
-                    catch (Exception ex) when (ex is not OperationCanceledException)
-                    {
-                        // Windows hands the media sessions to a process only from an interactive
-                        // logon: started from a remote shell or a task without a desktop, the
-                        // request fails with "the specified service does not exist" (0x80070424).
-                        // That used to take the whole connection down and reconnect it every ten
-                        // seconds; the sensors and commands do not need the media player, so the
-                        // connection stays and the player is tried again on the next connect.
-                        _log.Warning($"The media player could not start, the rest keeps working: {ex.Message}");
-                    }
+                    await StartMediaPlayerAsync(_mediaSessionService.StartAsync(
+                        PublishMediaStateAsync,
+                        // A cover that does not fit is published as "no artwork" rather than
+                        // not at all, or the previous track's cover would stay on the card.
+                        thumbnail => PublishRawAsync(
+                            $"hass.agent/media_player/{TopicId}/thumbnail",
+                            ThumbnailFits(thumbnail, _brokerMaximumPacketSize) ? thumbnail : null,
+                            retain: false),
+                        connectionCts.Token));
                 }
 
                 if (ShouldPublishSystemSensors() && _systemMetricsService is not null)
@@ -1455,8 +1446,11 @@ internal sealed class MqttCompanionService : IDisposable
                     _packetCheck?.Dump("connection-lost");
                 }
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
+                // Only when this runtime is stopped. Something else that was cancelled (a request
+                // that ran out of time, a socket given up) is a failure like any other: taken for
+                // the stop, it ended this loop without a word and nothing connected again.
                 throw;
             }
             catch (Exception ex)
@@ -1478,7 +1472,7 @@ internal sealed class MqttCompanionService : IDisposable
                         // If we get here, MQTT reconnected — loop will retry MQTT.
                         continue;
                     }
-                    catch (OperationCanceledException)
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                     {
                         throw;
                     }
@@ -1497,43 +1491,10 @@ internal sealed class MqttCompanionService : IDisposable
                     await connectionCts.CancelAsync();
                 }
 
-                if (systemSensorsTask is not null)
-                {
-                    try
-                    {
-                        await systemSensorsTask;
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        // Expected when the MQTT connection is stopped.
-                    }
-                    catch (Exception ex)
-                    {
-                        _log.Warning($"System sensor publisher stopped unexpectedly: {ex.Message}");
-                    }
-                }
-
-                if (updateTask is not null)
-                {
-                    try
-                    {
-                        await updateTask;
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        // Expected when the MQTT connection is stopped.
-                    }
-                    catch (Exception ex)
-                    {
-                        _log.Warning($"Update state publisher stopped unexpectedly: {ex.Message}");
-                    }
-                }
-
+                await PartEndedAsync(systemSensorsTask, "System sensor publisher");
+                await PartEndedAsync(updateTask, "Update state publisher");
                 connectionCts?.Dispose();
-                if (_mediaSessionService is not null)
-                {
-                    await _mediaSessionService.StopAsync();
-                }
+                await PartEndedAsync(_mediaSessionService?.StopAsync(), "Media player");
             }
 
             if (reconnectDelay is { } delay)
@@ -1626,10 +1587,10 @@ internal sealed class MqttCompanionService : IDisposable
         // Start media player on WS transport.
         if (_role == CompanionRuntimeRole.App && _settings.MqttMediaPlayerEnabled && _mediaSessionService is not null)
         {
-            await _mediaSessionService.StartAsync(
+            await StartMediaPlayerAsync(_mediaSessionService.StartAsync(
                 state => _haWs.PublishMediaStateAsync(state, wsCts.Token),
                 thumbnail => _haWs.PublishMediaThumbnailAsync(ThumbnailFits(thumbnail, null) ? thumbnail : null, wsCts.Token),
-                wsCts.Token);
+                wsCts.Token));
         }
 
         // Keep the update entity fed here as well: with no broker there is no MQTT
@@ -1680,30 +1641,67 @@ internal sealed class MqttCompanionService : IDisposable
         {
             _isOnWebSocket = false;
             await wsCts.CancelAsync();
-
-            if (wsUpdateTask is not null)
-            {
-                try { await wsUpdateTask; } catch (OperationCanceledException) { }
-            }
-
-            if (sensorTask is not null)
-            {
-                try { await sensorTask; } catch (OperationCanceledException) { }
-            }
-
-            if (heartbeatTask is not null)
-            {
-                try { await heartbeatTask; } catch (OperationCanceledException) { }
-            }
-
-            try { await receiveTask; } catch (OperationCanceledException) { }
-
-            if (_mediaSessionService is not null)
-            {
-                await _mediaSessionService.StopAsync();
-            }
-
+            await PartEndedAsync(wsUpdateTask, "Update state publisher");
+            await PartEndedAsync(sensorTask, "System sensor publisher");
+            await PartEndedAsync(heartbeatTask, "Availability publisher");
+            await PartEndedAsync(receiveTask, "HA WebSocket receiver");
+            await PartEndedAsync(_mediaSessionService?.StopAsync(), "Media player");
             await _haWs.DisconnectAsync();
+        }
+    }
+
+    /// <summary>
+    /// Waits for a part of a connection that is over to stop, but not for ever, and does not
+    /// pass its failure on: neither may keep the parts after it from stopping, nor the next
+    /// connection from being made.
+    /// </summary>
+    private async Task PartEndedAsync(Task? part, string name)
+    {
+        if (part is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await part.WaitAsync(PartPatience);
+        }
+        catch (OperationCanceledException)
+        {
+            // Expected when the connection is stopped.
+        }
+        catch (TimeoutException) when (!part.IsCompleted)
+        {
+            _log.Warning($"{name} did not stop in {PartPatience.TotalSeconds:0}s; going on without waiting for it.");
+        }
+        catch (System.Net.WebSockets.WebSocketException ex)
+        {
+            // It was sending when the connection went; that has been logged where it was noticed.
+            _log.Debug($"{name} stopped with the connection: {ex.Message}");
+        }
+        catch (Exception ex)
+        {
+            _log.Warning($"{name} stopped unexpectedly: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Waits for the media player to start, but not for ever, and does without it when it cannot.
+    /// Windows hands the media sessions to a process only from an interactive logon: started from
+    /// a remote shell or a task without a desktop, the request fails with "the specified service
+    /// does not exist" (0x80070424). That used to take the whole connection down and reconnect it
+    /// every ten seconds; the sensors and commands do not need the media player, so the connection
+    /// stays and the player is tried again on the next connect.
+    /// </summary>
+    private async Task StartMediaPlayerAsync(Task starting)
+    {
+        try
+        {
+            await starting.WaitAsync(PartPatience);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _log.Warning($"The media player could not start, the rest keeps working: {ex.Message}");
         }
     }
 
