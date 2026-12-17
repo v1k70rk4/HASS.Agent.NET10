@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Reflection;
 using HASS.Agent.Companion.Configuration;
 using HASS.Agent.Companion.Http;
 using HASS.Agent.Companion.Logging;
@@ -5,6 +7,7 @@ using HASS.Agent.Companion.Media;
 using HASS.Agent.Companion.Mqtt;
 using HASS.Agent.Companion.Runtime;
 using HASS.Agent.Companion.SystemStatus;
+using MQTTnet;
 
 namespace HASS.Agent.Companion.Tests;
 
@@ -208,6 +211,56 @@ public sealed class ConnectionLossTests : IDisposable
 
         read.SetException(new InvalidOperationException("the read failed in the end"));
         await third.Task.WaitAsync(Patience, TestContext.Current.CancellationToken);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_publish_that_fails_asks_for_a_reconnect_only_on_the_client_in_use(bool inUse)
+    {
+        using var log = new FileLog(Path.Combine(_folder, "client.log"));
+        var failing = DispatchProxy.Create<IMqttClient, ClientThatFails>();
+        var companion = new MqttCompanionService(
+            new CompanionSettings { SerialNumber = Serial }, new NullNotificationSink(), mediaSessionService: null, systemMetricsService: null,
+            systemCommandService: null!, CompanionRuntimeRole.App, log)
+        {
+            ClientInUse = inUse ? failing : DispatchProxy.Create<IMqttClient, ClientThatFails>()
+        };
+        var message = new MqttApplicationMessageBuilder().WithTopic("a/topic").WithPayload("x").Build();
+
+        Assert.False(await companion.TryPublishAsync(failing, message, "a/topic"));
+
+        Assert.Equal(inUse, companion.ReconnectForced);
+    }
+
+    [Theory]
+    // It never ends by itself in the time given.
+    [InlineData("ping -n 60 127.0.0.1", null)]
+    // It ends at once, and leaves one behind that holds its output open.
+    [InlineData("echo 5& start /b ping -n 60 127.0.0.1", null)]
+    [InlineData("echo 5", "5")]
+    public void A_process_is_not_waited_for_longer_than_the_time_given(string command, string? expected)
+    {
+        using var process = Process.Start(new ProcessStartInfo("cmd.exe", $"/d /c {command}")
+        {
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false
+        })!;
+        var watch = Stopwatch.StartNew();
+
+        var output = SystemMetricsService.OutputOf(process, timeoutMs: 4000);
+
+        Assert.Equal(expected, output?.Trim());
+        Assert.InRange(watch.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(20));
+    }
+
+    /// <summary>An MQTT client whose every call fails.</summary>
+    public class ClientThatFails : DispatchProxy
+    {
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args) =>
+            throw new InvalidOperationException("not connected");
     }
 
     private string LogIn(string name)

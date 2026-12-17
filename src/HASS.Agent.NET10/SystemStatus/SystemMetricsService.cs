@@ -836,6 +836,35 @@ internal sealed class SystemMetricsService : IDisposable
         return false;
     }
 
+    /// <summary>
+    /// What a process wrote until it ended, or null when that took longer than the time given;
+    /// it is ended then. Both pipes are read while it runs: one that fills up unread blocks the
+    /// process. And they are waited for no longer than the process: one it started and left
+    /// behind can hold them open long after it.
+    /// </summary>
+    internal static string? OutputOf(Process process, int timeoutMs)
+    {
+        var started = Environment.TickCount64;
+        var output = process.StandardOutput.ReadToEndAsync();
+        var error = process.StandardError.ReadToEndAsync();
+        if (process.WaitForExit(timeoutMs)
+            && Task.WaitAll([output, error], (int)Math.Max(0, timeoutMs - (Environment.TickCount64 - started))))
+        {
+            return output.Result;
+        }
+
+        try
+        {
+            process.Kill(entireProcessTree: true);
+        }
+        catch
+        {
+            // It may already be ending, or be gone.
+        }
+
+        return null;
+    }
+
     private static (string Ssid, int? Signal) ReadWifiStatus()
     {
         try
@@ -857,9 +886,8 @@ internal sealed class SystemMetricsService : IDisposable
                 return (string.Empty, null);
             }
 
-            var output = process.StandardOutput.ReadToEnd();
-            process.WaitForExit(3000);
-            if (process.ExitCode != 0)
+            var output = OutputOf(process, timeoutMs: 3000);
+            if (output is null || process.ExitCode != 0)
             {
                 return (string.Empty, null);
             }
@@ -1281,25 +1309,7 @@ internal sealed class SystemMetricsService : IDisposable
             return [];
         }
 
-        var stdoutTask = process.StandardOutput.ReadToEndAsync();
-        var stderrTask = process.StandardError.ReadToEndAsync();
-        if (!process.WaitForExit(PowerRequestsTimeoutMs))
-        {
-            try
-            {
-                process.Kill(entireProcessTree: true);
-            }
-            catch
-            {
-                // Ignore — the process may already be exiting.
-            }
-
-            return [];
-        }
-
-        var output = stdoutTask.GetAwaiter().GetResult();
-        _ = stderrTask.GetAwaiter().GetResult();
-        return process.ExitCode == 0 ? ParsePowerRequests(output) : [];
+        return OutputOf(process, PowerRequestsTimeoutMs) is { } output && process.ExitCode == 0 ? ParsePowerRequests(output) : [];
     }
 
     /// <summary>
@@ -2451,28 +2461,7 @@ internal sealed class SystemMetricsService : IDisposable
             return null;
         }
 
-        // Drain both pipes before waiting: if a command writes a lot to stdout or stderr,
-        // an unread pipe fills up and blocks the child, which would then hit the timeout
-        // and discard otherwise-valid output.
-        var stdoutTask = process.StandardOutput.ReadToEndAsync();
-        var stderrTask = process.StandardError.ReadToEndAsync();
-        if (!process.WaitForExit(CommandSensorTimeoutMs))
-        {
-            try
-            {
-                process.Kill(entireProcessTree: true);
-            }
-            catch
-            {
-                // Ignore — the process may already be exiting.
-            }
-
-            return null;
-        }
-
-        var output = stdoutTask.GetAwaiter().GetResult();
-        _ = stderrTask.GetAwaiter().GetResult();
-        return ExtractFirstLine(output);
+        return OutputOf(process, CommandSensorTimeoutMs) is { } output ? ExtractFirstLine(output) : null;
     }
 
     private static object? ExtractFirstLine(string output)

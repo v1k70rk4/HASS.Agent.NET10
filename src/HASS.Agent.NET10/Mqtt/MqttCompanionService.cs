@@ -2423,6 +2423,10 @@ internal sealed class MqttCompanionService : IDisposable
                 return;
             }
 
+            // The connection this is for may be over by now, and its retained state taken off the
+            // broker (MQTT turned off): it is not put back.
+            cancellationToken.ThrowIfCancellationRequested();
+
             var state = ForHomeAssistant(kept, _settings);
             if (_isOnWebSocket && _haWs is not null)
             {
@@ -3363,7 +3367,7 @@ internal sealed class MqttCompanionService : IDisposable
     /// return after the timeout regardless; a stuck publish is orphaned and the run
     /// loop is told to reconnect via _forceReconnect.
     /// </summary>
-    private async Task<bool> TryPublishAsync(IMqttClient client, MqttApplicationMessage message, string topic)
+    internal async Task<bool> TryPublishAsync(IMqttClient client, MqttApplicationMessage message, string topic)
     {
         if (!await _publishLock.WaitAsync(PublishTimeout))
         {
@@ -3419,6 +3423,11 @@ internal sealed class MqttCompanionService : IDisposable
             _publishLock.Release();
         }
     }
+
+    /// <summary>For the tests: the client in use, and whether the loop was told to connect again.</summary>
+    internal IMqttClient? ClientInUse { set => _client = value; }
+
+    internal bool ReconnectForced => _forceReconnect;
 
     /// <summary>
     /// The connection loop is to connect again, when the client that failed is the one in use:

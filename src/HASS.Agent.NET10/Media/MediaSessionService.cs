@@ -65,7 +65,10 @@ internal sealed class MediaSessionService : IDisposable
 
             _publishState = publishState;
             _publishThumbnail = publishThumbnail;
-            _sessionManager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
+            // Not longer than a stop waits: a stop that had to wait for this one would clean up
+            // after the next connection has started, and take what plays there with it.
+            _sessionManager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync()
+                .AsTask(cancellationToken).WaitAsync(StopPatience, cancellationToken);
 
             _cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             // The token, not the field: the worker must not depend on what _cts holds by the
