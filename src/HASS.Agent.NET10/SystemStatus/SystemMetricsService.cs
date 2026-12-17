@@ -1071,31 +1071,12 @@ internal sealed class SystemMetricsService : IDisposable
         return sessions;
     }
 
-    private static bool? ReadClipboardTextAvailable()
-    {
-        bool? result = null;
-        Exception? exception = null;
-        var thread = new Thread(() =>
-        {
-            try
-            {
-                result = Clipboard.ContainsText();
-            }
-            catch (Exception ex)
-            {
-                exception = ex;
-            }
-        });
-
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        if (!thread.Join(TimeSpan.FromMilliseconds(750)))
-        {
-            return null;
-        }
-
-        return exception is null ? result : null;
-    }
+    /// <summary>
+    /// Whether there is text on the clipboard. Windows tells without the clipboard being opened.
+    /// Asked through Windows Forms it took a thread of its own every time, and the handles of
+    /// those threads stayed: thousands of them in a day.
+    /// </summary>
+    internal static bool? ReadClipboardTextAvailable() => IsClipboardFormatAvailable(ClipboardUnicodeText);
 
     private static (int LoggedInUsers, int RdpSessions) ReadSessionCounts()
     {
@@ -2666,6 +2647,12 @@ internal sealed class SystemMetricsService : IDisposable
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();
+
+    // CF_UNICODETEXT: Windows offers text of the older kinds under it too.
+    private const uint ClipboardUnicodeText = 13;
+
+    [DllImport("user32.dll")]
+    private static extern bool IsClipboardFormatAvailable(uint format);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern int GetWindowText(IntPtr handle, StringBuilder text, int count);
