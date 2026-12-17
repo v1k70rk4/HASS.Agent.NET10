@@ -238,6 +238,8 @@ public sealed class ConnectionLossTests : IDisposable
     [InlineData("ping -n 60 127.0.0.1", null)]
     // It ends at once, and leaves one behind that holds its output open.
     [InlineData("echo 5& start /b ping -n 60 127.0.0.1", null)]
+    // The one that holds it open was started by one that is gone as well.
+    [InlineData("echo 5& cmd /d /c start /b ping -n 20 127.0.0.1", null)]
     [InlineData("echo 5", "5")]
     public async Task A_process_is_not_waited_for_longer_than_the_time_given(string command, string? expected)
     {

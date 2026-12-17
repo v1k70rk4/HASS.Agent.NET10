@@ -840,8 +840,8 @@ internal sealed class SystemMetricsService : IDisposable
     /// What a process wrote until it ended, or null when that took longer than the time given;
     /// it is ended then. Both pipes are read while it runs: one that fills up unread blocks the
     /// process. And its output is waited for no longer than the process: one it started and left
-    /// behind can hold the pipes open long after it. That one is let be, as the command may have
-    /// started it to stay; only the reads are given up.
+    /// behind can hold the pipes open long after it. That one is ended with it, also when the
+    /// process itself is gone; one further down is out of reach, so the reads are given up too.
     /// </summary>
     internal static string? OutputOf(Process process, int timeoutMs) => OutputOf(process, timeoutMs, out _);
 
