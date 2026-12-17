@@ -2,6 +2,19 @@
 
 Every release of HASS.Agent .NET10, newest first. The downloads are on the [releases page](https://github.com/v1k70rk4/HASS.Agent.NET10/releases).
 
+## 10.14.2-beta.1
+
+> **Beta.** Out on the beta channel: tick **Beta updates** under **About → Update settings** to be offered the beta, or take it from the [releases page](https://github.com/v1k70rk4/HASS.Agent.NET10/releases). The current stable release is **10.14.1**, below.
+
+The first beta of 10.14.2: after a sleep, the app finds its way back to Home Assistant over the HA API, and the clipboard sensor no longer piles up handles. Built on .NET 10.0.16, as 10.14.1. Works with the Home Assistant integration **10.6.7** or newer; the integration **10.14.1** is still the one for it. Signed release.
+
+- **Fixed: over the HA API the tray app could stay off Home Assistant after a sleep, until it was started again.** Its entities went unavailable, and the log said nothing. Two ways into that are closed: a connection that was still open on the PC with nobody at the other end, and a part of the app that was stuck in a call into Windows while the old connection was being closed. The app now checks that Home Assistant answers, and connects again when it does not, after about a minute and a half at most. A part that does not stop no longer holds up the next connection, over MQTT too, and connecting itself has a limit of one minute. Reported in [#246](https://github.com/v1k70rk4/HASS.Agent.NET10/issues/246) by @Z-weapon, thank you!
+- **The log says why a HA API connection was lost**, and which part of the app did not stop in time.
+- **A media player that cannot start no longer takes the HA API connection down.** The sensors and the commands keep working without it, as they already did over MQTT.
+- **Fixed: the clipboard sensor left something open each time it was read.** "Clipboard text available" started a thread every five seconds, and the handles of those threads stayed open: thousands in a day. It asks Windows directly now, without a thread.
+- **A program that does not end no longer holds up the sensors.** The Wi-Fi, "Sleep blocked" and command sensors read what another program writes, and wait for it only as long as they should, also when that program leaves another one running behind it.
+- **Libraries**: WebView2 1.0.4402.50.
+
 ## 10.14.1
 
 Fixes for the media player and for the speeds read from LibreHardwareMonitor: the progress bar in Home Assistant follows the playback, over the HA API the cover of what plays stays off Home Assistant's event bus, and a network or drive speed is reported in its own unit. Built on .NET 10.0.16, the .NET security update of December. Works with the Home Assistant integration **10.6.7** or newer; the integration **10.14.1** is out at the same time. Signed release.
