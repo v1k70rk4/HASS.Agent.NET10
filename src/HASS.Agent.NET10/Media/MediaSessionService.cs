@@ -310,8 +310,10 @@ internal sealed class MediaSessionService : IDisposable
                     // has not changed is not decoded and re-encoded every cycle.
                     if (hash != _lastThumbnailHash)
                     {
+                        var cover = thumbnail is null ? null : await ShrinkThumbnailAsync(thumbnail, _log);
+                        cancellationToken.ThrowIfCancellationRequested();
                         _lastThumbnailHash = hash;
-                        await _publishThumbnail(thumbnail is null ? null : await ShrinkThumbnailAsync(thumbnail, _log));
+                        await _publishThumbnail(cover);
                     }
                 }
 

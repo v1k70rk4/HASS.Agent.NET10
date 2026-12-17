@@ -2629,7 +2629,7 @@ internal sealed class MqttCompanionService : IDisposable
 
     // Reads and publishes the sensor state. A read failure (e.g. a transient COM/WMI
     // hiccup) must not kill the loop, so it is caught and logged with a full stack.
-    private async Task PublishSensorsAsync(IReadOnlySet<SensorPollingProfile> profiles, bool pushOnly = false)
+    internal async Task PublishSensorsAsync(IReadOnlySet<SensorPollingProfile> profiles, CancellationToken cancellationToken, bool pushOnly = false)
     {
         if (_systemMetricsService is null)
         {
@@ -2646,6 +2646,10 @@ internal sealed class MqttCompanionService : IDisposable
             _log.Warning($"Sensor read failed, skipping this cycle: {ex}");
             return;
         }
+
+        // A read that was stuck may come back when its connection is long over, and the next one
+        // has sent newer values: what it read is not sent on that one.
+        cancellationToken.ThrowIfCancellationRequested();
 
         if (message is not null)
         {
@@ -2699,13 +2703,13 @@ internal sealed class MqttCompanionService : IDisposable
                 if (pushed)
                 {
                     // Interactive state changed — publish the push profiles immediately.
-                    await PublishSensorsAsync(PushProfiles, pushOnly: true);
+                    await PublishSensorsAsync(PushProfiles, cancellationToken, pushOnly: true);
                 }
 
                 continue;
             }
 
-            await PublishSensorsAsync(dueProfiles);
+            await PublishSensorsAsync(dueProfiles, cancellationToken);
 
             foreach (var profile in dueProfiles)
             {

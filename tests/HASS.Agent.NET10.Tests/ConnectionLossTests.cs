@@ -4,6 +4,7 @@ using HASS.Agent.Companion.Logging;
 using HASS.Agent.Companion.Media;
 using HASS.Agent.Companion.Mqtt;
 using HASS.Agent.Companion.Runtime;
+using HASS.Agent.Companion.SystemStatus;
 
 namespace HASS.Agent.Companion.Tests;
 
@@ -126,6 +127,44 @@ public sealed class ConnectionLossTests : IDisposable
             callIntoWindows.TrySetResult();
             companion.Dispose();
             mediaSessions.Dispose();
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Sensors_read_for_a_connection_that_is_over_are_not_sent_on_the_next(bool over)
+    {
+        var sent = new List<string>();
+        using var log = new FileLog(Path.Combine(_folder, "sensors.log"));
+        using var metrics = new SystemMetricsService(log, null);
+        var companion = new MqttCompanionService(
+            new CompanionSettings { SerialNumber = Serial }, new NullNotificationSink(), mediaSessionService: null, metrics,
+            systemCommandService: null!, CompanionRuntimeRole.App, log)
+        {
+            Outbox = (topic, _, _) =>
+            {
+                sent.Add(topic);
+                return Task.CompletedTask;
+            }
+        };
+        using var connection = new CancellationTokenSource();
+        if (over)
+        {
+            await connection.CancelAsync();
+        }
+
+        var publishing = companion.PublishSensorsAsync(new HashSet<SensorPollingProfile> { SensorPollingProfile.Fast }, connection.Token);
+
+        if (over)
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => publishing);
+            Assert.Empty(sent);
+        }
+        else
+        {
+            await publishing;
+            Assert.Equal([$"hass.agent/sensors/{Serial}/state"], sent);
         }
     }
 
