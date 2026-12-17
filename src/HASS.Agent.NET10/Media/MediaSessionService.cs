@@ -65,7 +65,10 @@ internal sealed class MediaSessionService : IDisposable
 
             _publishState = publishState;
             _publishThumbnail = publishThumbnail;
-            _sessionManager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
+            // Not longer than a stop waits: a stop that had to wait for this one would clean up
+            // after the next connection has started, and take what plays there with it.
+            _sessionManager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync()
+                .AsTask(cancellationToken).WaitAsync(StopPatience, cancellationToken);
 
             _cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             // The token, not the field: the worker must not depend on what _cts holds by the
@@ -78,6 +81,17 @@ internal sealed class MediaSessionService : IDisposable
         {
             _lifecycle.Release();
         }
+    }
+
+    // The monitor calls into Windows, and such a call takes no cancellation: around a sleep it
+    // may not come back at all. Who waits for the monitor to stop does not wait longer than this.
+    private static readonly TimeSpan StopPatience = TimeSpan.FromSeconds(5);
+
+    /// <summary>For the tests: the monitor as if it had been started, without Windows' media sessions.</summary>
+    internal void RunningAs(Task worker, CancellationTokenSource cts)
+    {
+        _worker = worker;
+        _cts = cts;
     }
 
     public async Task StopAsync()
@@ -103,11 +117,16 @@ internal sealed class MediaSessionService : IDisposable
                 {
                     try
                     {
-                        await _worker;
+                        await _worker.WaitAsync(StopPatience).ConfigureAwait(false);
                     }
                     catch (OperationCanceledException)
                     {
                         // Expected during shutdown.
+                    }
+                    catch (TimeoutException)
+                    {
+                        // It is cancelled: should the call come back after all, it ends there.
+                        _log.Warning("The media session monitor is stuck in a call into Windows; going on without waiting for it.");
                     }
                 }
             }
@@ -272,6 +291,8 @@ internal sealed class MediaSessionService : IDisposable
             try
             {
                 var message = await BuildStateMessageAsync();
+                // Stopped while Windows took its time: what is published from here on is the next monitor's.
+                cancellationToken.ThrowIfCancellationRequested();
                 if (_publishState is not null)
                 {
                     await _publishState(message);
@@ -283,6 +304,7 @@ internal sealed class MediaSessionService : IDisposable
                     // With the cover switched off "no artwork" goes out once, which takes the
                     // last cover off the card in Home Assistant.
                     var thumbnail = session is not null && _settings.MediaPlayerCoverArtEnabled ? await ReadThumbnailAsync(session) : null;
+                    cancellationToken.ThrowIfCancellationRequested();
                     var hash = thumbnail is not null
                         ? Convert.ToHexString(SHA256.HashData(thumbnail))
                         : null;
@@ -291,8 +313,10 @@ internal sealed class MediaSessionService : IDisposable
                     // has not changed is not decoded and re-encoded every cycle.
                     if (hash != _lastThumbnailHash)
                     {
+                        var cover = thumbnail is null ? null : await ShrinkThumbnailAsync(thumbnail, _log);
+                        cancellationToken.ThrowIfCancellationRequested();
                         _lastThumbnailHash = hash;
-                        await _publishThumbnail(thumbnail is null ? null : await ShrinkThumbnailAsync(thumbnail, _log));
+                        await _publishThumbnail(cover);
                     }
                 }
 

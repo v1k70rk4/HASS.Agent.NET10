@@ -836,6 +836,48 @@ internal sealed class SystemMetricsService : IDisposable
         return false;
     }
 
+    /// <summary>
+    /// What a process wrote until it ended, or null when that took longer than the time given;
+    /// it is ended then. Both pipes are read while it runs: one that fills up unread blocks the
+    /// process. And its output is waited for no longer than the process: one it started and left
+    /// behind can hold the pipes open long after it. That one is ended with it, also when the
+    /// process itself is gone; one further down is out of reach, so the reads are given up too.
+    /// </summary>
+    internal static string? OutputOf(Process process, int timeoutMs) => OutputOf(process, timeoutMs, out _);
+
+    /// <param name="reads">The reads of the two pipes, for the tests: none may outlast the call.</param>
+    internal static string? OutputOf(Process process, int timeoutMs, out Task reads)
+    {
+        using var givenUp = new CancellationTokenSource();
+        var started = Environment.TickCount64;
+        var output = process.StandardOutput.ReadToEndAsync(givenUp.Token);
+        var error = process.StandardError.ReadToEndAsync(givenUp.Token);
+        reads = Task.WhenAll(output, error);
+        try
+        {
+            if (process.WaitForExit(timeoutMs)
+                && output.Wait((int)Math.Max(0, timeoutMs - (Environment.TickCount64 - started))))
+            {
+                return output.Result;
+            }
+        }
+        finally
+        {
+            givenUp.Cancel();
+        }
+
+        try
+        {
+            process.Kill(entireProcessTree: true);
+        }
+        catch
+        {
+            // It may already be ending, or be gone.
+        }
+
+        return null;
+    }
+
     private static (string Ssid, int? Signal) ReadWifiStatus()
     {
         try
@@ -857,9 +899,8 @@ internal sealed class SystemMetricsService : IDisposable
                 return (string.Empty, null);
             }
 
-            var output = process.StandardOutput.ReadToEnd();
-            process.WaitForExit(3000);
-            if (process.ExitCode != 0)
+            var output = OutputOf(process, timeoutMs: 3000);
+            if (output is null || process.ExitCode != 0)
             {
                 return (string.Empty, null);
             }
@@ -1043,31 +1084,12 @@ internal sealed class SystemMetricsService : IDisposable
         return sessions;
     }
 
-    private static bool? ReadClipboardTextAvailable()
-    {
-        bool? result = null;
-        Exception? exception = null;
-        var thread = new Thread(() =>
-        {
-            try
-            {
-                result = Clipboard.ContainsText();
-            }
-            catch (Exception ex)
-            {
-                exception = ex;
-            }
-        });
-
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        if (!thread.Join(TimeSpan.FromMilliseconds(750)))
-        {
-            return null;
-        }
-
-        return exception is null ? result : null;
-    }
+    /// <summary>
+    /// Whether there is text on the clipboard. Windows tells without the clipboard being opened.
+    /// Asked through Windows Forms it took a thread of its own every time, and the handles of
+    /// those threads stayed: thousands of them in a day.
+    /// </summary>
+    internal static bool? ReadClipboardTextAvailable() => IsClipboardFormatAvailable(ClipboardUnicodeText);
 
     private static (int LoggedInUsers, int RdpSessions) ReadSessionCounts()
     {
@@ -1281,25 +1303,7 @@ internal sealed class SystemMetricsService : IDisposable
             return [];
         }
 
-        var stdoutTask = process.StandardOutput.ReadToEndAsync();
-        var stderrTask = process.StandardError.ReadToEndAsync();
-        if (!process.WaitForExit(PowerRequestsTimeoutMs))
-        {
-            try
-            {
-                process.Kill(entireProcessTree: true);
-            }
-            catch
-            {
-                // Ignore — the process may already be exiting.
-            }
-
-            return [];
-        }
-
-        var output = stdoutTask.GetAwaiter().GetResult();
-        _ = stderrTask.GetAwaiter().GetResult();
-        return process.ExitCode == 0 ? ParsePowerRequests(output) : [];
+        return OutputOf(process, PowerRequestsTimeoutMs) is { } output && process.ExitCode == 0 ? ParsePowerRequests(output) : [];
     }
 
     /// <summary>
@@ -2451,28 +2455,7 @@ internal sealed class SystemMetricsService : IDisposable
             return null;
         }
 
-        // Drain both pipes before waiting: if a command writes a lot to stdout or stderr,
-        // an unread pipe fills up and blocks the child, which would then hit the timeout
-        // and discard otherwise-valid output.
-        var stdoutTask = process.StandardOutput.ReadToEndAsync();
-        var stderrTask = process.StandardError.ReadToEndAsync();
-        if (!process.WaitForExit(CommandSensorTimeoutMs))
-        {
-            try
-            {
-                process.Kill(entireProcessTree: true);
-            }
-            catch
-            {
-                // Ignore — the process may already be exiting.
-            }
-
-            return null;
-        }
-
-        var output = stdoutTask.GetAwaiter().GetResult();
-        _ = stderrTask.GetAwaiter().GetResult();
-        return ExtractFirstLine(output);
+        return OutputOf(process, CommandSensorTimeoutMs) is { } output ? ExtractFirstLine(output) : null;
     }
 
     private static object? ExtractFirstLine(string output)
@@ -2677,6 +2660,12 @@ internal sealed class SystemMetricsService : IDisposable
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();
+
+    // CF_UNICODETEXT: Windows offers text of the older kinds under it too.
+    private const uint ClipboardUnicodeText = 13;
+
+    [DllImport("user32.dll")]
+    private static extern bool IsClipboardFormatAvailable(uint format);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern int GetWindowText(IntPtr handle, StringBuilder text, int count);
