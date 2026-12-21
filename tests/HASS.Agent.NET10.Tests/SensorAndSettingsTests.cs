@@ -795,33 +795,28 @@ public class MediaPlayerTests
     [Fact]
     public void The_volume_device_is_the_windows_default_unless_a_name_is_set()
     {
-        var settings = new CompanionSettings();
-        Assert.Equal(string.Empty, settings.VolumeDevice);
-        Assert.Equal(string.Empty, settings.VolumeDeviceId);
+        Assert.Null(new CompanionSettings().VolumeDevice);
 
         // A null in the file (an edit by hand) is the default, as an empty text is.
-        var edited = new CompanionSettings { VolumeDevice = null!, VolumeDeviceId = null! };
+        var edited = new CompanionSettings { VolumeDevice = new AudioDeviceChoice(null!, null!) };
         edited.Normalize();
-        Assert.Equal(string.Empty, edited.VolumeDevice);
-        Assert.Equal(string.Empty, edited.VolumeDeviceId);
+        Assert.Null(edited.VolumeDevice);
 
         // An id without a name is no choice: the window could not show whose it is.
-        var idOnly = new CompanionSettings { VolumeDevice = "  ", VolumeDeviceId = "{0.0.0.00000000}.{aaaa}" };
+        var idOnly = new CompanionSettings { VolumeDevice = new AudioDeviceChoice("{0.0.0.00000000}.{aaaa}", "  ") };
         idOnly.Normalize();
-        Assert.Equal(string.Empty, idOnly.VolumeDevice);
-        Assert.Equal(string.Empty, idOnly.VolumeDeviceId);
+        Assert.Null(idOnly.VolumeDevice);
 
-        var chosen = new CompanionSettings { VolumeDevice = " Speakers (USB Audio) ", VolumeDeviceId = " {0.0.0.00000000}.{aaaa} " };
+        var chosen = new CompanionSettings { VolumeDevice = new AudioDeviceChoice(" {0.0.0.00000000}.{aaaa} ", " Speakers (USB Audio) ") };
         chosen.Normalize();
-        Assert.Equal("Speakers (USB Audio)", chosen.VolumeDevice);
-        Assert.Equal("{0.0.0.00000000}.{aaaa}", chosen.VolumeDeviceId);
+        Assert.Equal(new AudioDeviceChoice("{0.0.0.00000000}.{aaaa}", "Speakers (USB Audio)"), chosen.VolumeDevice);
 
         // A name alone is a choice: the device is found by it.
-        var nameOnly = new CompanionSettings { VolumeDevice = "Speakers (USB Audio)", VolumeDeviceId = null! };
+        var nameOnly = new CompanionSettings { VolumeDevice = new AudioDeviceChoice(null!, "Speakers (USB Audio)") };
         nameOnly.Normalize();
-        Assert.Equal("Speakers (USB Audio)", nameOnly.VolumeDevice);
-        Assert.Equal(string.Empty, nameOnly.VolumeDeviceId);
+        Assert.Equal(new AudioDeviceChoice(string.Empty, "Speakers (USB Audio)"), nameOnly.VolumeDevice);
     }
+
 }
 
 public class SystemHealthTests

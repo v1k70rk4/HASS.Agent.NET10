@@ -421,12 +421,14 @@ internal sealed class SystemCommandService : IDisposable
 
     private void ChangeVolume(int delta)
     {
-        _audioEndpointService.SetVolume(_audioEndpointService.GetVolume() + delta);
+        // The volume_up and volume_down commands move the volume and leave the mute as it is,
+        // on the Windows default and on a chosen volume device alike.
+        _audioEndpointService.StepVolume(delta, unmute: false);
     }
 
     private void ToggleMute()
     {
-        _audioEndpointService.SetMuted(!_audioEndpointService.GetMuted());
+        _audioEndpointService.ToggleMuted();
     }
 
     private void Shutdown(bool force, int seconds, string? comment)

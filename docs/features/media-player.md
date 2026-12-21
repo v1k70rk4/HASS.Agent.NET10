@@ -39,7 +39,7 @@ The media player's volume and mute work on the Windows default output device. On
 - **Windows default**: as before, and the device is followed when the default changes.
 - **An output device of the PC**: the media player's volume slider, mute, volume up and volume down in Home Assistant work on this device, and the volume and the mute it shows are this device's. Volume up and down also unmute it, as the volume keys of Windows do. Nothing is re-routed: the default output of Windows stays what it was.
 
-The **Volume** and **Muted** sensors and the `volume_up`, `volume_down` and `toggle_mute` [system commands](../commands/index.md) follow the same device, so they keep saying the same as the media player.
+The **Volume** and **Muted** sensors and the `volume_up`, `volume_down` and `toggle_mute` [system commands](../commands/index.md) follow the same device, so they keep saying the same as the media player. The `volume_up` and `volume_down` commands move the volume by 5 % and leave the mute as it is, on any device; it is the media player's volume up and down that unmute.
 
 While the chosen device is not there (a headset unplugged, a TV switched off), the volume reads 0 and setting it does nothing: a volume meant for one device does not land on another. The log has a line when that starts and when the device is back, and the device stays chosen; the list on the page shows it as *not connected*.
 

@@ -18,9 +18,13 @@ internal sealed class AudioEndpointService : IDisposable
     private readonly MMDeviceEnumerator _enumerator;
     private readonly MMDeviceNotificationClient? _notifications;
     private MMDevice? _renderDevice;
-    // The id of the device the volume notifications were last asked from, also when asking failed:
-    // a failure is not tried again on every read.
+    // The id of the device the volume notifications come from now; null when from none.
     private string? _followedId;
+    // The device whose notifications could not be had, and when to ask again: a failure is not
+    // tried again on every read, and it is not given up either.
+    private string? _followFailedId;
+    private DateTime _followRetryAt;
+    internal static readonly TimeSpan FollowRetryAfter = TimeSpan.FromSeconds(30);
     // The name of the chosen device while it is not there: logged when that starts and when it ends.
     private string? _awayVolumeDevice;
     private readonly object _gate = new();
@@ -146,6 +150,12 @@ internal sealed class AudioEndpointService : IDisposable
             {
                 if (_disposed) return false;
                 using var device = OpenOutput(ofDefault ? null : VolumeDeviceChoice());
+                if (!ofDefault)
+                {
+                    // The mute may be the only thing read (the Muted sensor alone).
+                    FollowVolumeDevice(device);
+                }
+
                 return device is not null && device.AudioEndpointVolume.Mute;
             }
             catch (Exception ex)
@@ -548,10 +558,15 @@ internal sealed class AudioEndpointService : IDisposable
     }
 
     /// <summary>
-    /// What a volume key of Windows does, on the volume device: the volume moves by the step, and
-    /// a muted device is heard again (both keys do that, the one that turns down too).
+    /// Moves the volume of the volume device by a step. The read and the write are one step on
+    /// one device: a choice that changes in the settings meanwhile cannot put one device's
+    /// volume on another.
     /// </summary>
-    public void StepVolume(int delta)
+    /// <param name="unmute">
+    /// True for what a volume key of Windows does: a muted device is heard again (both keys do
+    /// that, the one that turns down too). False leaves the mute as it is.
+    /// </param>
+    public void StepVolume(int delta, bool unmute)
     {
         lock (_gate)
         {
@@ -563,7 +578,7 @@ internal sealed class AudioEndpointService : IDisposable
                 var volume = device.AudioEndpointVolume;
                 var now = Convert.ToInt32(Math.Round(volume.MasterVolumeLevelScalar * 100, 0));
                 volume.MasterVolumeLevelScalar = Math.Clamp(now + delta, 0, 100) / 100f;
-                if (volume.Mute)
+                if (unmute && volume.Mute)
                 {
                     volume.Mute = false;
                 }
@@ -571,6 +586,26 @@ internal sealed class AudioEndpointService : IDisposable
             catch (Exception ex)
             {
                 ReportRenderFailure("change the audio volume", ex);
+            }
+        }
+    }
+
+    /// <summary>Turns the mute of the volume device over: read and set in one step, on one device.</summary>
+    public void ToggleMuted()
+    {
+        lock (_gate)
+        {
+            try
+            {
+                if (_disposed) return;
+                using var device = OpenOutput(VolumeDeviceChoice());
+                if (device is null) return;
+                var volume = device.AudioEndpointVolume;
+                volume.Mute = !volume.Mute;
+            }
+            catch (Exception ex)
+            {
+                ReportRenderFailure("toggle the audio mute state", ex);
             }
         }
     }
@@ -723,11 +758,26 @@ internal sealed class AudioEndpointService : IDisposable
     // telling of it, are noticed here, at the next read.
     private void FollowVolumeDevice(MMDevice? device)
     {
-        if (!string.Equals(device?.ID, _followedId, StringComparison.Ordinal))
+        var id = device?.ID;
+        if (string.Equals(id, _followedId, StringComparison.Ordinal))
         {
-            SubscribeRenderDevice();
+            return;
         }
+
+        if (!MayAskToFollow(id, _followFailedId, _followRetryAt, DateTime.UtcNow))
+        {
+            return;
+        }
+
+        SubscribeRenderDevice();
     }
+
+    /// <summary>
+    /// Whether the notifications of the device with this id are asked for now: yes, unless it is
+    /// the one whose notifications could not be had and it is not time to try again.
+    /// </summary>
+    internal static bool MayAskToFollow(string? id, string? failedId, DateTime retryAt, DateTime now) =>
+        id is null || !string.Equals(id, failedId, StringComparison.Ordinal) || now >= retryAt;
 
     // Subscribes volume/mute notifications on the volume device: the chosen one, or the default.
     private void SubscribeRenderDevice()
@@ -741,6 +791,7 @@ internal sealed class AudioEndpointService : IDisposable
 
             UnsubscribeRenderDevice();
 
+            string? asked = null;
             try
             {
                 var choice = VolumeDeviceChoice();
@@ -750,9 +801,11 @@ internal sealed class AudioEndpointService : IDisposable
                     return;
                 }
 
-                // Before the asking: one that fails is not asked again at every read.
-                _followedId = _renderDevice.ID;
+                asked = _renderDevice.ID;
                 VolumeNotificationsOf(_renderDevice).OnVolumeNotification += OnVolumeNotification;
+                // Followed only once the notifications are had.
+                _followedId = asked;
+                _followFailedId = null;
                 if (choice is null)
                 {
                     RenderDeviceFound();
@@ -760,7 +813,14 @@ internal sealed class AudioEndpointService : IDisposable
             }
             catch (Exception ex)
             {
-                ReportRenderFailure("subscribe to audio volume notifications", ex);
+                // Said once for a device; the reads ask again every half a minute until it works.
+                if (asked is null || !string.Equals(asked, _followFailedId, StringComparison.Ordinal))
+                {
+                    ReportRenderFailure("subscribe to audio volume notifications", ex);
+                }
+
+                _followFailedId = asked;
+                _followRetryAt = DateTime.UtcNow + FollowRetryAfter;
                 try { _renderDevice?.Dispose(); } catch { }
                 _renderDevice = null;
             }

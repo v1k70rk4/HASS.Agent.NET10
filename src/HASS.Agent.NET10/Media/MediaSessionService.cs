@@ -178,7 +178,7 @@ internal sealed class MediaSessionService : IDisposable
                 }
                 else
                 {
-                    _audioEndpoint.StepVolume(VolumeKeyStep);
+                    _audioEndpoint.StepVolume(VolumeKeyStep, unmute: true);
                 }
                 break;
             case "volumedown":
@@ -188,7 +188,7 @@ internal sealed class MediaSessionService : IDisposable
                 }
                 else
                 {
-                    _audioEndpoint.StepVolume(-VolumeKeyStep);
+                    _audioEndpoint.StepVolume(-VolumeKeyStep, unmute: true);
                 }
                 break;
             case "setvolume":
@@ -208,7 +208,7 @@ internal sealed class MediaSessionService : IDisposable
                 }
                 else
                 {
-                    _audioEndpoint.SetMuted(!_audioEndpoint.GetMuted());
+                    _audioEndpoint.ToggleMuted();
                 }
                 break;
             case "play":

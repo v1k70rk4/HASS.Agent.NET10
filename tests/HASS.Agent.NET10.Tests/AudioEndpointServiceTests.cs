@@ -188,6 +188,38 @@ public sealed class AudioEndpointServiceTests
     }
 
     [Fact]
+    public void Notifications_that_could_not_be_had_are_asked_for_again_but_not_at_every_read()
+    {
+        var failedAt = new DateTime(2026, 12, 21, 12, 0, 0, DateTimeKind.Utc);
+        var retryAt = failedAt + AudioEndpointService.FollowRetryAfter;
+
+        // The device that failed: not again until the time is up, then again.
+        Assert.False(AudioEndpointService.MayAskToFollow("a", "a", retryAt, failedAt.AddSeconds(2)));
+        Assert.False(AudioEndpointService.MayAskToFollow("a", "a", retryAt, retryAt.AddTicks(-1)));
+        Assert.True(AudioEndpointService.MayAskToFollow("a", "a", retryAt, retryAt));
+        // Another device, or none failed: at once.
+        Assert.True(AudioEndpointService.MayAskToFollow("b", "a", retryAt, failedAt.AddSeconds(2)));
+        Assert.True(AudioEndpointService.MayAskToFollow("a", null, default, failedAt));
+        // The chosen device gone: the notifications of the old one are let go at once.
+        Assert.True(AudioEndpointService.MayAskToFollow(null, "a", retryAt, failedAt.AddSeconds(2)));
+    }
+
+    [Fact]
+    public void The_labels_of_the_device_list_are_all_different()
+    {
+        // Two outputs of one name get a number each, and not one another output has.
+        Assert.Equal(
+            ["Speakers (2)", "Speakers (3)", "Speakers (1)", "Headphones"],
+            HASS.Agent.Companion.Tray.MainForm.DistinctLabels(["Speakers", "Speakers", "Speakers (1)", "Headphones"], "Windows default"));
+        // A device named as the list's first entry is told apart from it.
+        Assert.Equal(
+            ["Windows default (1)", "Speakers"],
+            HASS.Agent.Companion.Tray.MainForm.DistinctLabels(["Windows default", "Speakers"], "Windows default"));
+        // Names that are all different stay as they are.
+        Assert.Equal(["A", "B"], HASS.Agent.Companion.Tray.MainForm.DistinctLabels(["A", "B"], "Windows default"));
+    }
+
+    [Fact]
     public void A_chosen_device_that_is_not_there_is_not_replaced_by_the_default()
     {
         Assert.SkipUnless(HasDefaultOutput(), "This PC has no audio output device.");
@@ -280,12 +312,15 @@ public sealed class AudioEndpointServiceTests
         }
     }
 
-    [Fact]
-    public void A_device_that_was_away_tells_of_its_volume_once_it_is_the_chosen_one_again()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // the Muted sensor alone: the volume is never read
+    public void A_device_that_was_away_tells_of_its_volume_once_it_is_the_chosen_one_again(bool onlyTheMuteIsRead)
     {
         Assert.SkipUnless(HasDefaultOutput(), "This PC has no audio output device.");
-        var other = AnOutputThatIsNotTheDefault();
-        Assert.SkipUnless(other is not null, "This PC has one audio output device only.");
+        // Another output than the default when there is one: what is changed for a moment is
+        // then not what the PC plays on.
+        var other = AnOutputThatIsNotTheDefault() ?? TheDefaultOutput();
         Assert.SkipUnless(
             Environment.GetEnvironmentVariable("HASS_AGENT_AUDIO_TESTS") == "1",
             "HASS_AGENT_AUDIO_TESTS is not set: this test changes the volume of an output device for a moment.");
@@ -305,11 +340,19 @@ public sealed class AudioEndpointServiceTests
             using var audio = new AudioEndpointService(log, () => choice);
             using var told = new ManualResetEventSlim();
             audio.StateChanged += (_, _) => told.Set();
-            Assert.Equal(0, audio.GetVolume());
+            Assert.False(onlyTheMuteIsRead ? audio.GetMuted() : audio.GetVolume() != 0);
 
             choice = new AudioDeviceChoice(other.Id, other.Name);
             // The next read is where the app notices it, with no word from Windows.
-            Assert.Equal(Convert.ToInt32(Math.Round(volume * 100, 0)), audio.GetVolume());
+            if (onlyTheMuteIsRead)
+            {
+                Assert.Equal(device.AudioEndpointVolume.Mute, audio.GetMuted());
+            }
+            else
+            {
+                Assert.Equal(Convert.ToInt32(Math.Round(volume * 100, 0)), audio.GetVolume());
+            }
+
             told.Reset();
 
             // Changed as the user would change it, not through the app.
@@ -327,8 +370,9 @@ public sealed class AudioEndpointServiceTests
     public void A_volume_step_on_a_chosen_device_does_what_a_volume_key_does()
     {
         Assert.SkipUnless(HasDefaultOutput(), "This PC has no audio output device.");
-        var other = AnOutputThatIsNotTheDefault();
-        Assert.SkipUnless(other is not null, "This PC has one audio output device only.");
+        // Another output than the default when there is one: what is changed for a moment is
+        // then not what the PC plays on.
+        var other = AnOutputThatIsNotTheDefault() ?? TheDefaultOutput();
         Assert.SkipUnless(
             Environment.GetEnvironmentVariable("HASS_AGENT_AUDIO_TESTS") == "1",
             "HASS_AGENT_AUDIO_TESTS is not set: this test changes the volume and the mute of an output device for a moment.");
@@ -345,19 +389,31 @@ public sealed class AudioEndpointServiceTests
 
             // Up: the step, and a muted device is heard again.
             endpoint.Mute = true;
-            audio.StepVolume(2);
+            audio.StepVolume(2, unmute: true);
             Assert.Equal(52, audio.GetVolume());
             Assert.False(audio.GetMuted());
 
             // Down unmutes too, as the key does.
             endpoint.Mute = true;
-            audio.StepVolume(-2);
+            audio.StepVolume(-2, unmute: true);
             Assert.Equal(50, audio.GetVolume());
             Assert.False(audio.GetMuted());
 
+            // The volume_up and volume_down commands: the step, and the mute stays.
+            endpoint.Mute = true;
+            audio.StepVolume(5, unmute: false);
+            Assert.Equal(55, audio.GetVolume());
+            Assert.True(audio.GetMuted());
+
+            // The mute is turned over, each way.
+            audio.ToggleMuted();
+            Assert.False(endpoint.Mute);
+            audio.ToggleMuted();
+            Assert.True(endpoint.Mute);
+
             // And it stops at the ends.
             endpoint.MasterVolumeLevelScalar = 0.99f;
-            audio.StepVolume(2);
+            audio.StepVolume(2, unmute: true);
             Assert.Equal(100, audio.GetVolume());
         }
         finally
@@ -365,6 +421,13 @@ public sealed class AudioEndpointServiceTests
             endpoint.MasterVolumeLevelScalar = volume;
             endpoint.Mute = muted;
         }
+    }
+
+    private static Output TheDefaultOutput()
+    {
+        using var enumerator = new MMDeviceEnumerator();
+        using var device = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+        return new Output(device.ID, device.FriendlyName);
     }
 
     private static Output? AnOutputThatIsNotTheDefault()

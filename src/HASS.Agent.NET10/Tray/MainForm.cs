@@ -1633,13 +1633,10 @@ internal sealed class MainForm : Form
         }
 
         // Two devices of one name (two monitors of one model) would look the same in the list.
-        foreach (var same in items.GroupBy(item => item.Label, StringComparer.CurrentCultureIgnoreCase).Where(group => group.Count() > 1))
+        var labels = DistinctLabels(items.Select(item => item.Label).ToList(), S("Mp.SendspinDefaultDevice"));
+        for (var index = 0; index < items.Count; index++)
         {
-            var number = 1;
-            foreach (var item in same)
-            {
-                item.Label = $"{item.Label} ({number++})";
-            }
+            items[index].Label = labels[index];
         }
 
         _volumeDevice.Items.Clear();
@@ -1650,6 +1647,40 @@ internal sealed class MainForm : Form
         }
 
         _volumeDevice.SelectedIndex = chosen is null ? 0 : _volumeDevice.Items.IndexOf(chosen);
+    }
+
+    /// <summary>
+    /// The labels of a list, each one different: a label that is there once stays as it is, the
+    /// ones that are there more than once (or are the list's own first entry, as
+    /// <paramref name="taken"/>) get a number, and a number is one no other label has.
+    /// </summary>
+    internal static string[] DistinctLabels(IReadOnlyList<string> labels, params string[] taken)
+    {
+        var comparer = StringComparer.CurrentCultureIgnoreCase;
+        var used = new HashSet<string>(taken, comparer);
+        var once = labels.GroupBy(label => label, comparer).Where(group => group.Count() == 1 && !used.Contains(group.Key)).Select(group => group.Key).ToHashSet(comparer);
+        used.UnionWith(once);
+
+        var result = labels.ToArray();
+        for (var index = 0; index < result.Length; index++)
+        {
+            if (once.Contains(result[index]))
+            {
+                continue;
+            }
+
+            var number = 1;
+            string numbered;
+            do
+            {
+                numbered = $"{result[index]} ({number++})";
+            }
+            while (!used.Add(numbered));
+
+            result[index] = numbered;
+        }
+
+        return result;
     }
 
     // The output devices there are now, the one in the settings too when it is not there (a TV
@@ -3797,7 +3828,7 @@ internal sealed class MainForm : Form
         _notificationName.Enabled = _settings.CustomNotificationNameEnabled;
         _capMedia.Checked = _settings.MqttMediaPlayerEnabled;
         _mediaCoverArt.Checked = _settings.MediaPlayerCoverArtEnabled;
-        FillVolumeDevices(_settings.VolumeDeviceId, _settings.VolumeDevice);
+        FillVolumeDevices(_settings.VolumeDevice?.Id ?? string.Empty, _settings.VolumeDevice?.Name ?? string.Empty);
         _announceVolumeEnabled.Checked = _settings.AnnouncementVolumeEnabled;
         _announceVolume.Value = Math.Clamp(_settings.AnnouncementVolume, 1, 100);
         _announceVolume.Enabled = _settings.AnnouncementVolumeEnabled;
@@ -4331,9 +4362,9 @@ internal sealed class MainForm : Form
         _settings.CustomNotificationName = _notificationName.Text.Trim();
         _settings.MqttMediaPlayerEnabled = _capMedia.Checked;
         _settings.MediaPlayerCoverArtEnabled = _mediaCoverArt.Checked;
-        var volumeDevice = _volumeDevice.SelectedItem as OutputDeviceItem;
-        _settings.VolumeDevice = volumeDevice?.Name ?? string.Empty;
-        _settings.VolumeDeviceId = volumeDevice?.Id ?? string.Empty;
+        _settings.VolumeDevice = _volumeDevice.SelectedItem is OutputDeviceItem volumeDevice
+            ? new AudioDeviceChoice(volumeDevice.Id, volumeDevice.Name)
+            : null;
         _settings.AnnouncementVolumeEnabled = _announceVolumeEnabled.Checked;
         _settings.AnnouncementVolume = (int)_announceVolume.Value;
         _settings.AnnouncementPausesMedia = _announcePausesMedia.Checked;

@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text.Json.Serialization;
+using HASS.Agent.Companion.Media;
 using HASS.Agent.Companion.Runtime;
 using HASS.Agent.Companion.Security;
 using HASS.Agent.Companion.SystemCommands;
@@ -278,16 +279,13 @@ internal sealed class CompanionSettings
 
     /// <summary>
     /// The output device whose volume and mute the media player, the Volume and Muted sensors and
-    /// the volume commands work with, by its Windows name; empty for the Windows default, followed
-    /// when it changes.
+    /// the volume commands work with; null for the Windows default, followed when it changes.
+    /// The device is kept by its Windows endpoint id, which tells two devices of one name apart,
+    /// and by its name, which decides only when Windows does not have the id at all (settings
+    /// from another PC). The two are one setting: read, saved and merged with another app's
+    /// save together, so an id is never left with another device's name.
     /// </summary>
-    public string VolumeDevice { get; set; } = string.Empty;
-
-    /// <summary>
-    /// The same device by its Windows endpoint id, which tells two devices of one name apart. The
-    /// name decides only when Windows does not have this id at all (settings from another PC).
-    /// </summary>
-    public string VolumeDeviceId { get; set; } = string.Empty;
+    public AudioDeviceChoice? VolumeDevice { get; set; }
 
     /// <summary>
     /// An announcement from Home Assistant (play_media with announce) is heard: the PC is unmuted and set
@@ -517,8 +515,10 @@ internal sealed class CompanionSettings
             : Math.Clamp(ScreenshotQuality, ScreenCapture.LowestQuality, ScreenCapture.HighestQuality);
 
         // No name, no device: an id alone would point at a device nobody can see in the window.
-        VolumeDevice = (VolumeDevice ?? string.Empty).Trim();
-        VolumeDeviceId = VolumeDevice.Length == 0 ? string.Empty : (VolumeDeviceId ?? string.Empty).Trim();
+        // A null in the file (an edit by hand) is an empty text, as for the other texts.
+        var volumeDeviceName = (VolumeDevice?.Name ?? string.Empty).Trim();
+        var volumeDeviceId = (VolumeDevice?.Id ?? string.Empty).Trim();
+        VolumeDevice = volumeDeviceName.Length == 0 ? null : new AudioDeviceChoice(volumeDeviceId, volumeDeviceName);
 
         SendspinOutputDevice = (SendspinOutputDevice ?? string.Empty).Trim();
         SendspinServerAddress = (SendspinServerAddress ?? string.Empty).Trim();

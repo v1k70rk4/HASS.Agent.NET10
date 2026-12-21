@@ -1,4 +1,5 @@
 using HASS.Agent.Companion.Configuration;
+using HASS.Agent.Companion.Media;
 using HASS.Agent.Companion.Logging;
 
 namespace HASS.Agent.Companion.Tests;
@@ -61,6 +62,35 @@ public sealed class SettingsSaveTests : IDisposable
         Assert.Equal("desk", file.DeviceName);
         Assert.True(file.UpdateProxyCustom);
         Assert.Equal("new.local", file.MqttHost);
+    }
+
+    [Fact]
+    public void A_volume_device_is_saved_whole_next_to_another_apps_save()
+    {
+        // Two outputs of one name. Both apps start from the first one.
+        var first = new AudioDeviceChoice("{0.0.0.00000000}.{aaaa}", "Speakers (USB Audio)");
+        var second = new AudioDeviceChoice("{0.0.0.00000000}.{bbbb}", "Speakers (USB Audio)");
+        SettingsStore.Save(_paths, new CompanionSettings { DeviceName = "pc", VolumeDevice = first });
+        var one = SettingsStore.LoadOrCreate(_paths, _log);
+        var other = SettingsStore.LoadOrCreate(_paths, _log);
+
+        // One goes back to the Windows default, then the other chooses the second output: its
+        // name is the one it had, only the id is new. The id must not be left with the empty
+        // name of the first save, which the next read would take for no choice at all.
+        one.VolumeDevice = null;
+        SettingsStore.Save(_paths, one);
+        Assert.Null(InFile().VolumeDevice);
+
+        other.VolumeDevice = second;
+        SettingsStore.Save(_paths, other);
+        Assert.Equal(second, InFile().VolumeDevice);
+        Assert.Equal(second, SettingsStore.LoadOrCreate(_paths, _log).VolumeDevice);
+
+        // And a save of something else by the first app keeps the second one's choice whole.
+        one.DeviceName = "desk";
+        SettingsStore.Save(_paths, one);
+        Assert.Equal(second, InFile().VolumeDevice);
+        Assert.Equal("desk", InFile().DeviceName);
     }
 
     [Fact]
