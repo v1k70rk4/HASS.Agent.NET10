@@ -249,6 +249,81 @@ public sealed class AudioEndpointServiceTests
     }
 
     [Fact]
+    public void With_no_device_chosen_the_key_is_left_to_the_caller()
+    {
+        Assert.SkipUnless(HasDefaultOutput(), "This PC has no audio output device.");
+
+        using var log = NewLog();
+        using var audio = new AudioEndpointService(log, () => null);
+        var volume = audio.GetDefaultOutputVolume();
+        var muted = audio.GetDefaultOutputMuted();
+        try
+        {
+            // Nothing is done to the default output here: the caller presses the Windows key.
+            // (An app that stepped it anyway would change the PC's volume by two.)
+            Assert.False(audio.StepChosenVolume(volume >= 50 ? -2 : 2));
+            Assert.False(audio.ToggleChosenMuted());
+            Assert.Equal(volume, audio.GetDefaultOutputVolume());
+            Assert.Equal(muted, audio.GetDefaultOutputMuted());
+        }
+        finally
+        {
+            if (audio.GetDefaultOutputVolume() != volume) audio.SetDefaultOutputVolume(volume);
+            if (audio.GetDefaultOutputMuted() != muted) audio.SetDefaultOutputMuted(muted);
+        }
+    }
+
+    private static (string[] Labels, AudioDeviceChoice[] Choices, int Chosen) Rows(AudioDeviceChoice? choice, bool known, params AudioDeviceChoice[] outputs)
+    {
+        var (rows, chosen) = HASS.Agent.Companion.Tray.MainForm.VolumeDeviceRows(outputs, choice, _ => known, "(not connected)", "Windows default");
+        return (rows.Select(row => row.Label).ToArray(), rows.Select(row => row.Choice).ToArray(), chosen is null ? -1 : rows.IndexOf(chosen));
+    }
+
+    [Fact]
+    public void The_window_saves_the_choice_as_it_read_it()
+    {
+        var dock = new AudioDeviceChoice("{0.0.0.00000000}.{cccc}", "Headphones (Dock)");
+        var usb = new AudioDeviceChoice("{0.0.0.00000000}.{aaaa}", "Speakers (USB Audio)");
+
+        // A choice by the name alone (settings written by hand, or from another PC) is shown as
+        // the device it is found as, and saved as it was: a save of something else in the
+        // window must not write a choice of its own.
+        var byName = new AudioDeviceChoice(string.Empty, "Speakers (USB Audio)");
+        var (labels, choices, chosen) = Rows(byName, known: false, dock, usb);
+        Assert.Equal(["Headphones (Dock)", "Speakers (USB Audio)"], labels);
+        Assert.Equal(1, chosen);
+        Assert.Equal([dock, byName], choices);
+
+        var fromAnotherPc = new AudioDeviceChoice("{0.0.0.00000000}.{other-pc}", "Speakers (USB Audio)");
+        (_, choices, chosen) = Rows(fromAnotherPc, known: false, dock, usb);
+        Assert.Equal(fromAnotherPc, choices[chosen]);
+
+        // The other rows are the devices themselves, with their ids.
+        (_, choices, chosen) = Rows(null, known: false, dock, usb);
+        Assert.Equal(-1, chosen);
+        Assert.Equal([dock, usb], choices);
+    }
+
+    [Fact]
+    public void The_window_keeps_a_chosen_device_that_is_not_there_and_says_so()
+    {
+        var one = new AudioDeviceChoice("{0.0.0.00000000}.{aaaa}", "Speakers (USB Audio)");
+        var two = new AudioDeviceChoice("{0.0.0.00000000}.{bbbb}", "Speakers (USB Audio)");
+
+        // The second of two monitors of one model is off: it is not the first one.
+        var (labels, choices, chosen) = Rows(two, known: true, one);
+        Assert.Equal(["Speakers (USB Audio)", "Speakers (USB Audio) (not connected)"], labels);
+        Assert.Equal(1, chosen);
+        Assert.Equal([one, two], choices);
+
+        // Both on: each has a number, and the chosen one is the one with its id.
+        (labels, choices, chosen) = Rows(two, known: true, one, two);
+        Assert.Equal(["Speakers (USB Audio) (1)", "Speakers (USB Audio) (2)"], labels);
+        Assert.Equal(two, choices[chosen]);
+        Assert.Equal(1, chosen);
+    }
+
+    [Fact]
     public void No_choice_is_the_default_output()
     {
         Assert.SkipUnless(HasDefaultOutput(), "This PC has no audio output device.");
@@ -313,9 +388,13 @@ public sealed class AudioEndpointServiceTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)] // the Muted sensor alone: the volume is never read
-    public void A_device_that_was_away_tells_of_its_volume_once_it_is_the_chosen_one_again(bool onlyTheMuteIsRead)
+    [InlineData("volume read")]
+    [InlineData("mute read")] // the Muted sensor alone: the volume is never read
+    [InlineData("volume set")]
+    [InlineData("mute set")]
+    [InlineData("step")] // a volume_up command as the first thing after the choice changed
+    [InlineData("toggle")]
+    public void A_device_that_was_away_tells_of_its_volume_once_it_is_the_chosen_one_again(string firstUse)
     {
         Assert.SkipUnless(HasDefaultOutput(), "This PC has no audio output device.");
         // Another output than the default when there is one: what is changed for a moment is
@@ -340,19 +419,25 @@ public sealed class AudioEndpointServiceTests
             using var audio = new AudioEndpointService(log, () => choice);
             using var told = new ManualResetEventSlim();
             audio.StateChanged += (_, _) => told.Set();
-            Assert.False(onlyTheMuteIsRead ? audio.GetMuted() : audio.GetVolume() != 0);
+            Assert.Equal(0, audio.GetVolume());
 
             choice = new AudioDeviceChoice(other.Id, other.Name);
-            // The next read is where the app notices it, with no word from Windows.
-            if (onlyTheMuteIsRead)
+            // The next use is where the app notices it, with no word from Windows. Each of
+            // these leaves the device as it is.
+            var percent = Convert.ToInt32(Math.Round(volume * 100, 0));
+            var muted = device.AudioEndpointVolume.Mute;
+            switch (firstUse)
             {
-                Assert.Equal(device.AudioEndpointVolume.Mute, audio.GetMuted());
-            }
-            else
-            {
-                Assert.Equal(Convert.ToInt32(Math.Round(volume * 100, 0)), audio.GetVolume());
+                case "volume read": Assert.Equal(percent, audio.GetVolume()); break;
+                case "mute read": Assert.Equal(muted, audio.GetMuted()); break;
+                case "volume set": audio.SetVolume(percent); break;
+                case "mute set": audio.SetMuted(muted); break;
+                case "step": audio.StepVolume(0, unmute: false); break;
+                case "toggle": audio.ToggleMuted(); audio.ToggleMuted(); break;
             }
 
+            // What the use itself may have told of is not what is waited for.
+            Thread.Sleep(300);
             told.Reset();
 
             // Changed as the user would change it, not through the app.
@@ -415,6 +500,15 @@ public sealed class AudioEndpointServiceTests
             endpoint.MasterVolumeLevelScalar = 0.99f;
             audio.StepVolume(2, unmute: true);
             Assert.Equal(100, audio.GetVolume());
+
+            // What the media player does in place of a key press, with a device chosen.
+            endpoint.MasterVolumeLevelScalar = 0.50f;
+            endpoint.Mute = true;
+            Assert.True(audio.StepChosenVolume(-2));
+            Assert.Equal(48, audio.GetVolume());
+            Assert.False(audio.GetMuted());
+            Assert.True(audio.ToggleChosenMuted());
+            Assert.True(endpoint.Mute);
         }
         finally
         {

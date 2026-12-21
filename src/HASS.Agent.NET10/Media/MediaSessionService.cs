@@ -172,23 +172,15 @@ internal sealed class MediaSessionService : IDisposable
             // The volume keys work on the Windows default output. With another device chosen
             // for the volume, what a key does is done to that one: the step, and the mute off.
             case "volumeup":
-                if (_audioEndpoint.VolumeFollowsDefault)
+                if (!_audioEndpoint.StepChosenVolume(VolumeKeyStep))
                 {
                     MediaKeySender.VolumeUp();
                 }
-                else
-                {
-                    _audioEndpoint.StepVolume(VolumeKeyStep, unmute: true);
-                }
                 break;
             case "volumedown":
-                if (_audioEndpoint.VolumeFollowsDefault)
+                if (!_audioEndpoint.StepChosenVolume(-VolumeKeyStep))
                 {
                     MediaKeySender.VolumeDown();
-                }
-                else
-                {
-                    _audioEndpoint.StepVolume(-VolumeKeyStep, unmute: true);
                 }
                 break;
             case "setvolume":
@@ -202,13 +194,9 @@ internal sealed class MediaSessionService : IDisposable
                 {
                     _audioEndpoint.SetMuted(muted);
                 }
-                else if (_audioEndpoint.VolumeFollowsDefault)
+                else if (!_audioEndpoint.ToggleChosenMuted())
                 {
                     MediaKeySender.MuteToggle();
-                }
-                else
-                {
-                    _audioEndpoint.ToggleMuted();
                 }
                 break;
             case "play":

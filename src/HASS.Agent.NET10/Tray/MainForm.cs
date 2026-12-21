@@ -1439,8 +1439,7 @@ internal sealed class MainForm : Form
         // A device plugged in since the window opened is in the list when it drops down.
         _volumeDevice.DropDown += (_, _) =>
         {
-            var current = _volumeDevice.SelectedItem as OutputDeviceItem;
-            FillVolumeDevices(current?.Id ?? string.Empty, current?.Name ?? string.Empty);
+            FillVolumeDevices((_volumeDevice.SelectedItem as OutputDeviceItem)?.Choice);
         };
         // Three lines of 8.5 pt text in the longer translations at the design width.
         var volumeHint = new Label
@@ -1574,24 +1573,68 @@ internal sealed class MainForm : Form
         _sendspinServer.Enabled = _sendspinEnabled.Checked && _sendspinConnect.Checked;
     }
 
-    /// <summary>An output device in the volume device list: kept by its id and name, shown by its label.</summary>
-    private sealed class OutputDeviceItem(string id, string name)
+    /// <summary>A row of the volume device list: what is saved when it is the chosen one, and how it is shown.</summary>
+    internal sealed class OutputDeviceItem(AudioDeviceChoice choice, string label)
     {
-        public string Id { get; } = id;
-        public string Name { get; } = name;
-        public string Label { get; set; } = name;
+        public AudioDeviceChoice Choice { get; } = choice;
+        public string Label { get; set; } = label;
         public override string ToString() => Label;
     }
 
-    // The output devices there are now, with the chosen one selected: found as the app finds it
-    // (AudioEndpointService.Pick). One that is not there now (a headset unplugged) stays in the
-    // list and says so, so that saving the window does not lose it, nor swap it for another
-    // device of its name.
-    /// <param name="name">The chosen device's name; empty for the Windows default.</param>
-    private void FillVolumeDevices(string id, string name)
+    /// <summary>
+    /// The rows of the volume device list: the outputs that are there, and the chosen one among
+    /// them, found as the app finds it (AudioEndpointService.Pick). A chosen one that is not
+    /// there (a headset unplugged) gets a row that says so, so that saving the window does not
+    /// lose it, nor swap it for another device of its name.
+    /// The chosen row keeps the choice as the settings have it, not the id of the device it was
+    /// found as: a choice by the name alone stays one, and a save of something else in the
+    /// window writes no new choice over what another app may have saved.
+    /// </summary>
+    /// <param name="known">Whether Windows has an endpoint of this id, in any state.</param>
+    internal static (List<OutputDeviceItem> Rows, OutputDeviceItem? Chosen) VolumeDeviceRows(
+        IReadOnlyList<AudioDeviceChoice> outputs, AudioDeviceChoice? choice, Func<string, bool> known, string awayText, string defaultText)
     {
-        var items = new List<OutputDeviceItem>();
+        var rows = outputs.Select(output => new OutputDeviceItem(output, output.Name)).ToList();
         OutputDeviceItem? chosen = null;
+        if (choice is not null && !string.IsNullOrWhiteSpace(choice.Name))
+        {
+            var found = AudioEndpointService.Pick(
+                choice,
+                wanted =>
+                {
+                    var row = rows.FirstOrDefault(row => string.Equals(row.Choice.Id, wanted, StringComparison.OrdinalIgnoreCase));
+                    return (row is not null || known(wanted), row);
+                },
+                () => rows,
+                row => row.Choice.Name);
+            chosen = found is null
+                ? new OutputDeviceItem(choice, $"{choice.Name} {awayText}")
+                : new OutputDeviceItem(choice, found.Label);
+            if (found is null)
+            {
+                rows.Add(chosen);
+            }
+            else
+            {
+                rows[rows.IndexOf(found)] = chosen;
+            }
+        }
+
+        // Two devices of one name (two monitors of one model) would look the same in the list.
+        var labels = DistinctLabels(rows.Select(row => row.Label).ToList(), defaultText);
+        for (var index = 0; index < rows.Count; index++)
+        {
+            rows[index].Label = labels[index];
+        }
+
+        return (rows.OrderBy(row => row.Label, StringComparer.CurrentCultureIgnoreCase).ToList(), chosen);
+    }
+
+    /// <param name="choice">The chosen device; null for the Windows default.</param>
+    private void FillVolumeDevices(AudioDeviceChoice? choice)
+    {
+        var outputs = new List<AudioDeviceChoice>();
+        var knownIds = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         try
         {
             using var enumerator = new NAudio.CoreAudioApi.MMDeviceEnumerator();
@@ -1603,22 +1646,14 @@ internal sealed class MainForm : Form
                     // not cut the list short.
                     if (AudioEndpointService.TryGetFriendlyName(device) is { } deviceName)
                     {
-                        items.Add(new OutputDeviceItem(device.ID, deviceName));
+                        outputs.Add(new AudioDeviceChoice(device.ID, deviceName));
                     }
                 }
             }
 
-            if (!string.IsNullOrWhiteSpace(name))
+            if (!string.IsNullOrWhiteSpace(choice?.Id))
             {
-                chosen = AudioEndpointService.Pick(
-                    new AudioDeviceChoice(id, name),
-                    wanted =>
-                    {
-                        var item = items.FirstOrDefault(item => string.Equals(item.Id, wanted, StringComparison.OrdinalIgnoreCase));
-                        return (item is not null || AudioEndpointService.IsKnownEndpoint(enumerator, wanted), item);
-                    },
-                    () => items,
-                    item => item.Name);
+                knownIds[choice.Id] = AudioEndpointService.IsKnownEndpoint(enumerator, choice.Id);
             }
         }
         catch (Exception ex)
@@ -1626,24 +1661,14 @@ internal sealed class MainForm : Form
             _log.Debug($"Unable to list the audio outputs: {ex.Message}");
         }
 
-        if (chosen is null && !string.IsNullOrWhiteSpace(name))
-        {
-            chosen = new OutputDeviceItem(id, name) { Label = $"{name} {S("Mp.VolumeDeviceAway")}" };
-            items.Add(chosen);
-        }
-
-        // Two devices of one name (two monitors of one model) would look the same in the list.
-        var labels = DistinctLabels(items.Select(item => item.Label).ToList(), S("Mp.SendspinDefaultDevice"));
-        for (var index = 0; index < items.Count; index++)
-        {
-            items[index].Label = labels[index];
-        }
+        var (rows, chosen) = VolumeDeviceRows(
+            outputs, choice, id => knownIds.TryGetValue(id, out var known) && known, S("Mp.VolumeDeviceAway"), S("Mp.SendspinDefaultDevice"));
 
         _volumeDevice.Items.Clear();
         _volumeDevice.Items.Add(S("Mp.SendspinDefaultDevice"));
-        foreach (var item in items.OrderBy(item => item.Label, StringComparer.CurrentCultureIgnoreCase))
+        foreach (var row in rows)
         {
-            _volumeDevice.Items.Add(item);
+            _volumeDevice.Items.Add(row);
         }
 
         _volumeDevice.SelectedIndex = chosen is null ? 0 : _volumeDevice.Items.IndexOf(chosen);
@@ -3828,7 +3853,7 @@ internal sealed class MainForm : Form
         _notificationName.Enabled = _settings.CustomNotificationNameEnabled;
         _capMedia.Checked = _settings.MqttMediaPlayerEnabled;
         _mediaCoverArt.Checked = _settings.MediaPlayerCoverArtEnabled;
-        FillVolumeDevices(_settings.VolumeDevice?.Id ?? string.Empty, _settings.VolumeDevice?.Name ?? string.Empty);
+        FillVolumeDevices(_settings.VolumeDevice);
         _announceVolumeEnabled.Checked = _settings.AnnouncementVolumeEnabled;
         _announceVolume.Value = Math.Clamp(_settings.AnnouncementVolume, 1, 100);
         _announceVolume.Enabled = _settings.AnnouncementVolumeEnabled;
@@ -4362,9 +4387,9 @@ internal sealed class MainForm : Form
         _settings.CustomNotificationName = _notificationName.Text.Trim();
         _settings.MqttMediaPlayerEnabled = _capMedia.Checked;
         _settings.MediaPlayerCoverArtEnabled = _mediaCoverArt.Checked;
-        _settings.VolumeDevice = _volumeDevice.SelectedItem is OutputDeviceItem volumeDevice
-            ? new AudioDeviceChoice(volumeDevice.Id, volumeDevice.Name)
-            : null;
+        // The row's own choice: for the one the settings had, that is the choice as it was read,
+        // so a save of something else does not write this device anew.
+        _settings.VolumeDevice = (_volumeDevice.SelectedItem as OutputDeviceItem)?.Choice;
         _settings.AnnouncementVolumeEnabled = _announceVolumeEnabled.Checked;
         _settings.AnnouncementVolume = (int)_announceVolume.Value;
         _settings.AnnouncementPausesMedia = _announcePausesMedia.Checked;

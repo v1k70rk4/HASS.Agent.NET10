@@ -529,6 +529,11 @@ internal sealed class AudioEndpointService : IDisposable
             {
                 if (_disposed) return;
                 using var device = OpenOutput(ofDefault ? null : VolumeDeviceChoice());
+                if (!ofDefault)
+                {
+                    FollowVolumeDevice(device);
+                }
+
                 if (device is null) return;
                 device.AudioEndpointVolume.MasterVolumeLevelScalar = Math.Clamp(volume, 0, 100) / 100f;
             }
@@ -547,6 +552,11 @@ internal sealed class AudioEndpointService : IDisposable
             {
                 if (_disposed) return;
                 using var device = OpenOutput(ofDefault ? null : VolumeDeviceChoice());
+                if (!ofDefault)
+                {
+                    FollowVolumeDevice(device);
+                }
+
                 if (device is null) return;
                 device.AudioEndpointVolume.Mute = muted;
             }
@@ -566,14 +576,51 @@ internal sealed class AudioEndpointService : IDisposable
     /// True for what a volume key of Windows does: a muted device is heard again (both keys do
     /// that, the one that turns down too). False leaves the mute as it is.
     /// </param>
-    public void StepVolume(int delta, bool unmute)
+    public void StepVolume(int delta, bool unmute) => Step(VolumeDeviceChoice(), delta, unmute);
+
+    /// <summary>Turns the mute of the volume device over: read and set in one step, on one device.</summary>
+    public void ToggleMuted() => Toggle(VolumeDeviceChoice());
+
+    /// <summary>
+    /// For a caller that presses a Windows volume key when the volume follows the default
+    /// output: with a device chosen, does to that device what the key does (the step, and the
+    /// mute off) and answers true; with none chosen, does nothing and answers false. The
+    /// question and the work are one look at the choice, so a change in the settings meanwhile
+    /// cannot send the step to the default output instead.
+    /// </summary>
+    public bool StepChosenVolume(int delta)
+    {
+        if (VolumeDeviceChoice() is not { } choice)
+        {
+            return false;
+        }
+
+        Step(choice, delta, unmute: true);
+        return true;
+    }
+
+    /// <summary>As <see cref="StepChosenVolume"/>, for the mute key: turns the chosen device's mute over, or answers false.</summary>
+    public bool ToggleChosenMuted()
+    {
+        if (VolumeDeviceChoice() is not { } choice)
+        {
+            return false;
+        }
+
+        Toggle(choice);
+        return true;
+    }
+
+    private void Step(AudioDeviceChoice? choice, int delta, bool unmute)
     {
         lock (_gate)
         {
             try
             {
                 if (_disposed) return;
-                using var device = OpenOutput(VolumeDeviceChoice());
+                using var device = OpenOutput(choice);
+                // A command may be the first to use a device chosen a moment ago.
+                FollowVolumeDevice(device);
                 if (device is null) return;
                 var volume = device.AudioEndpointVolume;
                 var now = Convert.ToInt32(Math.Round(volume.MasterVolumeLevelScalar * 100, 0));
@@ -590,15 +637,15 @@ internal sealed class AudioEndpointService : IDisposable
         }
     }
 
-    /// <summary>Turns the mute of the volume device over: read and set in one step, on one device.</summary>
-    public void ToggleMuted()
+    private void Toggle(AudioDeviceChoice? choice)
     {
         lock (_gate)
         {
             try
             {
                 if (_disposed) return;
-                using var device = OpenOutput(VolumeDeviceChoice());
+                using var device = OpenOutput(choice);
+                FollowVolumeDevice(device);
                 if (device is null) return;
                 var volume = device.AudioEndpointVolume;
                 volume.Mute = !volume.Mute;
@@ -905,7 +952,13 @@ internal sealed class AudioEndpointService : IDisposable
         // so the callback returns immediately and frees the WASAPI lock.
         Task.Run(() =>
         {
-            SubscribeRenderDevice();
+            // With a device chosen for the volume, the notifications stay where they are: the
+            // default going elsewhere is nothing to that device.
+            if (VolumeFollowsDefault)
+            {
+                SubscribeRenderDevice();
+            }
+
             StateChanged?.Invoke(this, EventArgs.Empty);
         });
     }
@@ -922,17 +975,33 @@ internal sealed class AudioEndpointService : IDisposable
             return;
         }
 
-        var followed = _followedId;
-        if (followed is not null && !string.Equals(deviceId, followed, StringComparison.OrdinalIgnoreCase))
+        if (!IsAboutTheFollowedDevice(deviceId))
         {
             return;
         }
 
         Task.Run(() =>
         {
-            SubscribeRenderDevice();
+            lock (_gate)
+            {
+                // Asked again, now that the work runs: a read may have moved the notifications
+                // to another device since Windows told of this one, and those are left alone.
+                if (!IsAboutTheFollowedDevice(deviceId))
+                {
+                    return;
+                }
+
+                SubscribeRenderDevice();
+            }
+
             StateChanged?.Invoke(this, EventArgs.Empty);
         });
+    }
+
+    private bool IsAboutTheFollowedDevice(string? deviceId)
+    {
+        var followed = _followedId;
+        return followed is null || string.Equals(deviceId, followed, StringComparison.OrdinalIgnoreCase);
     }
 
     // Caller must hold _gate. Uses the shared enumerator instead of creating a new
