@@ -1574,19 +1574,24 @@ internal sealed class MainForm : Form
         _sendspinServer.Enabled = _sendspinEnabled.Checked && _sendspinConnect.Checked;
     }
 
-    /// <summary>An output device in the volume device list. Shown by its name, kept by its id too.</summary>
-    private sealed record OutputDeviceItem(string Id, string Name)
+    /// <summary>An output device in the volume device list: kept by its id and name, shown by its label.</summary>
+    private sealed class OutputDeviceItem(string id, string name)
     {
-        public override string ToString() => Name;
+        public string Id { get; } = id;
+        public string Name { get; } = name;
+        public string Label { get; set; } = name;
+        public override string ToString() => Label;
     }
 
-    // The output devices there are now, with the chosen one selected: found as the app finds
-    // it, by its id and then by its name. One that is not there now (a headset unplugged) stays
-    // in the list, so that saving the window does not lose it.
+    // The output devices there are now, with the chosen one selected: found as the app finds it
+    // (AudioEndpointService.Pick). One that is not there now (a headset unplugged) stays in the
+    // list and says so, so that saving the window does not lose it, nor swap it for another
+    // device of its name.
     /// <param name="name">The chosen device's name; empty for the Windows default.</param>
     private void FillVolumeDevices(string id, string name)
     {
         var items = new List<OutputDeviceItem>();
+        OutputDeviceItem? chosen = null;
         try
         {
             using var enumerator = new NAudio.CoreAudioApi.MMDeviceEnumerator();
@@ -1594,8 +1599,26 @@ internal sealed class MainForm : Form
             {
                 using (device)
                 {
-                    items.Add(new OutputDeviceItem(device.ID, device.FriendlyName));
+                    // An endpoint without a readable name (it happens with stale entries) must
+                    // not cut the list short.
+                    if (AudioEndpointService.TryGetFriendlyName(device) is { } deviceName)
+                    {
+                        items.Add(new OutputDeviceItem(device.ID, deviceName));
+                    }
                 }
+            }
+
+            if (!string.IsNullOrWhiteSpace(name))
+            {
+                chosen = AudioEndpointService.Pick(
+                    new AudioDeviceChoice(id, name),
+                    wanted =>
+                    {
+                        var item = items.FirstOrDefault(item => string.Equals(item.Id, wanted, StringComparison.OrdinalIgnoreCase));
+                        return (item is not null || AudioEndpointService.IsKnownEndpoint(enumerator, wanted), item);
+                    },
+                    () => items,
+                    item => item.Name);
             }
         }
         catch (Exception ex)
@@ -1603,20 +1626,25 @@ internal sealed class MainForm : Form
             _log.Debug($"Unable to list the audio outputs: {ex.Message}");
         }
 
-        OutputDeviceItem? chosen = null;
-        if (!string.IsNullOrWhiteSpace(name))
+        if (chosen is null && !string.IsNullOrWhiteSpace(name))
         {
-            chosen = AudioEndpointService.Pick(new AudioDeviceChoice(id, name), items, item => item.Id, item => item.Name);
-            if (chosen is null)
+            chosen = new OutputDeviceItem(id, name) { Label = $"{name} {S("Mp.VolumeDeviceAway")}" };
+            items.Add(chosen);
+        }
+
+        // Two devices of one name (two monitors of one model) would look the same in the list.
+        foreach (var same in items.GroupBy(item => item.Label, StringComparer.CurrentCultureIgnoreCase).Where(group => group.Count() > 1))
+        {
+            var number = 1;
+            foreach (var item in same)
             {
-                chosen = new OutputDeviceItem(id, name);
-                items.Add(chosen);
+                item.Label = $"{item.Label} ({number++})";
             }
         }
 
         _volumeDevice.Items.Clear();
         _volumeDevice.Items.Add(S("Mp.SendspinDefaultDevice"));
-        foreach (var item in items.OrderBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase))
+        foreach (var item in items.OrderBy(item => item.Label, StringComparer.CurrentCultureIgnoreCase))
         {
             _volumeDevice.Items.Add(item);
         }

@@ -184,6 +184,7 @@
     "Mp.CoverArt": "Send the cover art to Home Assistant",
     "Mp.VolumeDevice": "Volume device",
     "Mp.VolumeDeviceHint": "The output whose volume and mute the media player sets. The Volume and Muted sensors and the volume commands follow it too. An announcement plays on the Windows default output, whatever is chosen here.",
+    "Mp.VolumeDeviceAway": "(not connected)",
     "Mp.Announcements": "Announcements",
     "Mp.AnnouncementsHelp": "A play_media action sent with announce (TTS, a doorbell sound) is meant to be heard, even on a muted PC.",
     "Mp.AnnounceVolume": "Unmute and set the volume for an announcement, then put it back",

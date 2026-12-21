@@ -37,11 +37,13 @@ Its settings are on the **Media player** page of the app (10.10.0+):
 The media player's volume and mute work on the Windows default output device. On a PC with several outputs in use, where the default is not the one you turn up and down, **Volume device** on the **Media player** page chooses another one:
 
 - **Windows default**: as before, and the device is followed when the default changes.
-- **An output device of the PC**: the media player's volume slider, mute, volume up and volume down in Home Assistant work on this device, and the volume and the mute it shows are this device's. Nothing is re-routed: the default output of Windows stays what it was.
+- **An output device of the PC**: the media player's volume slider, mute, volume up and volume down in Home Assistant work on this device, and the volume and the mute it shows are this device's. Volume up and down also unmute it, as the volume keys of Windows do. Nothing is re-routed: the default output of Windows stays what it was.
 
 The **Volume** and **Muted** sensors and the `volume_up`, `volume_down` and `toggle_mute` [system commands](../commands/index.md) follow the same device, so they keep saying the same as the media player.
 
-While the chosen device is not there (a headset unplugged, a TV switched off), the volume reads 0 and setting it does nothing: a volume meant for one device does not land on another. The log has a line when that starts and when the device is back, and the device stays chosen. The app knows the device by its Windows id, so two devices of one name are told apart, and by its name when the id is gone (after a driver was installed again).
+While the chosen device is not there (a headset unplugged, a TV switched off), the volume reads 0 and setting it does nothing: a volume meant for one device does not land on another. The log has a line when that starts and when the device is back, and the device stays chosen; the list on the page shows it as *not connected*.
+
+The app knows the device by its Windows id, so two devices of one name (two monitors of one model) are told apart, also while one of them is off. A device that Windows gave a new id (a headset paired again, a driver installed again) is a new device for the app too: choose it again on the page. The name alone decides only when Windows does not have the id at all, as in settings brought over from another PC.
 
 An [announcement](#announcements) plays on the Windows default output, so its volume is set there, whatever is chosen here.
 

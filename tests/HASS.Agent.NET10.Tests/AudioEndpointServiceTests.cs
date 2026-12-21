@@ -76,7 +76,8 @@ public sealed class AudioEndpointServiceTests
         }
     }
 
-    private sealed record Output(string Id, string Name);
+    /// <summary>An output as Windows has it: active, or known and not there now (unplugged, switched off).</summary>
+    private sealed record Output(string Id, string Name, bool Active = true);
 
     private static readonly Output[] TwoOfOneName =
     [
@@ -85,40 +86,105 @@ public sealed class AudioEndpointServiceTests
         new("{0.0.0.00000000}.{cccc}", "Headphones (Dock)"),
     ];
 
-    private static Output? Picked(string id, string name, Output[] devices) =>
-        AudioEndpointService.Pick(new AudioDeviceChoice(id, name), devices, device => device.Id, device => device.Name);
+    /// <summary>The device the app takes for the chosen one on a PC with these outputs.</summary>
+    private static Output? Picked(string id, string name, Output[] outputs) =>
+        AudioEndpointService.Pick(
+            new AudioDeviceChoice(id, name),
+            wanted =>
+            {
+                var output = outputs.FirstOrDefault(output => string.Equals(output.Id, wanted, StringComparison.OrdinalIgnoreCase));
+                return (output is not null, output is { Active: true } ? output : null);
+            },
+            () => outputs.Where(output => output.Active).ToList(),
+            output => output.Name);
 
     [Fact]
     public void The_chosen_device_is_the_one_with_its_id_also_among_devices_of_one_name()
     {
         // By the name alone it would be the first of the two.
         Assert.Same(TwoOfOneName[1], Picked("{0.0.0.00000000}.{bbbb}", "Speakers (USB Audio)", TwoOfOneName));
-        // Windows spells an id in one case, a file edited by hand may not.
-        Assert.Same(TwoOfOneName[1], Picked("{0.0.0.00000000}.{BBBB}", "Speakers (USB Audio)", TwoOfOneName));
     }
 
     [Fact]
     public void A_renamed_device_is_still_the_chosen_one()
     {
-        // The id is asked first: the name in the settings is the old one, and another device has it now.
+        // The id decides: the name in the settings is the old one, and another device has it now.
         Assert.Same(TwoOfOneName[2], Picked("{0.0.0.00000000}.{cccc}", "Speakers (USB Audio)", TwoOfOneName));
     }
 
     [Fact]
-    public void A_device_whose_id_is_gone_is_found_by_its_name()
+    public void A_chosen_device_that_is_unplugged_is_not_replaced_by_another_of_its_name()
     {
-        // A driver installed again gives the device a new id.
-        Assert.Same(TwoOfOneName[2], Picked("{0.0.0.00000000}.{old}", "headphones (dock)", TwoOfOneName));
+        // Two monitors of one model, the chosen one switched off: Windows still has its id.
+        Output[] oneOff =
+        [
+            new("{0.0.0.00000000}.{aaaa}", "Speakers (USB Audio)"),
+            new("{0.0.0.00000000}.{bbbb}", "Speakers (USB Audio)", Active: false),
+        ];
+        Assert.Null(Picked("{0.0.0.00000000}.{bbbb}", "Speakers (USB Audio)", oneOff));
+        // Back on, it is the one again.
+        Assert.Same(TwoOfOneName[1], Picked("{0.0.0.00000000}.{bbbb}", "Speakers (USB Audio)", TwoOfOneName));
+    }
+
+    [Fact]
+    public void The_name_decides_only_when_windows_does_not_have_the_id()
+    {
+        // Settings brought over from another PC: the id means nothing here.
+        Assert.Same(TwoOfOneName[2], Picked("{0.0.0.00000000}.{other-pc}", "headphones (dock)", TwoOfOneName));
         // Settings written by hand, with the name only.
         Assert.Same(TwoOfOneName[0], Picked(string.Empty, "Speakers (USB Audio)", TwoOfOneName));
+        // A device that is not active is not found by its name either.
+        Assert.Null(Picked(string.Empty, "Headphones (Dock)", [new("{0.0.0.00000000}.{cccc}", "Headphones (Dock)", Active: false)]));
     }
 
     [Fact]
     public void A_chosen_device_that_is_not_among_them_is_none_of_them()
     {
-        Assert.Null(Picked("{0.0.0.00000000}.{old}", "Headset (Bluetooth)", TwoOfOneName));
+        Assert.Null(Picked("{0.0.0.00000000}.{other-pc}", "Headset (Bluetooth)", TwoOfOneName));
         Assert.Null(Picked(string.Empty, "Headset (Bluetooth)", TwoOfOneName));
         Assert.Null(Picked("{0.0.0.00000000}.{aaaa}", "Speakers (USB Audio)", []));
+    }
+
+    [Theory]
+    [InlineData("{0.0.0.00000000}.{11111111-2222-3333-4444-555555555555}")] // an id of the right shape that no device has
+    [InlineData("{no-such-id}")] // not an id at all
+    public void An_id_windows_does_not_have_leaves_it_to_the_name(string id)
+    {
+        Assert.SkipUnless(HasDefaultOutput(), "This PC has no audio output device.");
+
+        using var enumerator = new MMDeviceEnumerator();
+        using var defaultDevice = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+        Assert.False(AudioEndpointService.IsKnownEndpoint(enumerator, id));
+        Assert.True(AudioEndpointService.IsKnownEndpoint(enumerator, defaultDevice.ID));
+
+        using var found = AudioEndpointService.FindOutput(enumerator, new AudioDeviceChoice(id, defaultDevice.FriendlyName.ToUpperInvariant()));
+        Assert.NotNull(found);
+        Assert.Equal(defaultDevice.FriendlyName, found.FriendlyName);
+    }
+
+    [Fact]
+    public void An_output_windows_has_but_that_is_not_there_now_is_not_found_by_another_ones_name()
+    {
+        Assert.SkipUnless(HasDefaultOutput(), "This PC has no audio output device.");
+
+        using var enumerator = new MMDeviceEnumerator();
+        string? away = null;
+        foreach (var device in enumerator.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Unplugged | DeviceState.Disabled | DeviceState.NotPresent))
+        {
+            using (device)
+            {
+                away ??= device.ID;
+            }
+        }
+
+        Assert.SkipUnless(away is not null, "Every output Windows knows on this PC is active.");
+        Assert.True(AudioEndpointService.IsKnownEndpoint(enumerator, away!));
+
+        // The settings name an output that is away, and its name is that of one that is there
+        // (here the default output's): the app does not take the one for the other.
+        using var defaultDevice = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+        using var found = AudioEndpointService.FindOutput(enumerator, new AudioDeviceChoice(away!, defaultDevice.FriendlyName));
+        Assert.Null(found);
     }
 
     [Fact]
@@ -254,6 +320,50 @@ public sealed class AudioEndpointServiceTests
         {
             device.AudioEndpointVolume.MasterVolumeLevelScalar = volume;
             SynchronizationContext.SetSynchronizationContext(before);
+        }
+    }
+
+    [Fact]
+    public void A_volume_step_on_a_chosen_device_does_what_a_volume_key_does()
+    {
+        Assert.SkipUnless(HasDefaultOutput(), "This PC has no audio output device.");
+        var other = AnOutputThatIsNotTheDefault();
+        Assert.SkipUnless(other is not null, "This PC has one audio output device only.");
+        Assert.SkipUnless(
+            Environment.GetEnvironmentVariable("HASS_AGENT_AUDIO_TESTS") == "1",
+            "HASS_AGENT_AUDIO_TESTS is not set: this test changes the volume and the mute of an output device for a moment.");
+
+        using var log = NewLog();
+        using var enumerator = new MMDeviceEnumerator();
+        using var device = enumerator.GetDevice(other!.Id);
+        var endpoint = device.AudioEndpointVolume;
+        var (volume, muted) = (endpoint.MasterVolumeLevelScalar, endpoint.Mute);
+        try
+        {
+            using var audio = new AudioEndpointService(log, () => new AudioDeviceChoice(other.Id, other.Name));
+            endpoint.MasterVolumeLevelScalar = 0.50f;
+
+            // Up: the step, and a muted device is heard again.
+            endpoint.Mute = true;
+            audio.StepVolume(2);
+            Assert.Equal(52, audio.GetVolume());
+            Assert.False(audio.GetMuted());
+
+            // Down unmutes too, as the key does.
+            endpoint.Mute = true;
+            audio.StepVolume(-2);
+            Assert.Equal(50, audio.GetVolume());
+            Assert.False(audio.GetMuted());
+
+            // And it stops at the ends.
+            endpoint.MasterVolumeLevelScalar = 0.99f;
+            audio.StepVolume(2);
+            Assert.Equal(100, audio.GetVolume());
+        }
+        finally
+        {
+            endpoint.MasterVolumeLevelScalar = volume;
+            endpoint.Mute = muted;
         }
     }
 

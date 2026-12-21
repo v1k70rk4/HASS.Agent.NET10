@@ -285,7 +285,7 @@ internal sealed class CompanionSettings
 
     /// <summary>
     /// The same device by its Windows endpoint id, which tells two devices of one name apart. The
-    /// name finds the device when no device has this id any more (a driver installed again).
+    /// name decides only when Windows does not have this id at all (settings from another PC).
     /// </summary>
     public string VolumeDeviceId { get; set; } = string.Empty;
 

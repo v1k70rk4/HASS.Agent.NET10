@@ -60,9 +60,9 @@ internal sealed class AudioEndpointService : IDisposable
                     StateChanged?.Invoke(this, EventArgs.Empty);
                 }
             };
-            _notifications.DeviceStateChanged += (_, _) => OnDevicesChanged();
-            _notifications.DeviceAdded += (_, _) => OnDevicesChanged();
-            _notifications.DeviceRemoved += (_, _) => OnDevicesChanged();
+            _notifications.DeviceStateChanged += (_, e) => OnDevicesChanged(e.DeviceId);
+            _notifications.DeviceAdded += (_, e) => OnDevicesChanged(e.DeviceId);
+            _notifications.DeviceRemoved += (_, e) => OnDevicesChanged(e.DeviceId);
         }
         catch (Exception ex)
         {
@@ -436,7 +436,7 @@ internal sealed class AudioEndpointService : IDisposable
         }
     }
 
-    private static string? TryGetFriendlyName(MMDevice device)
+    internal static string? TryGetFriendlyName(MMDevice device)
     {
         try
         {
@@ -547,6 +547,34 @@ internal sealed class AudioEndpointService : IDisposable
         }
     }
 
+    /// <summary>
+    /// What a volume key of Windows does, on the volume device: the volume moves by the step, and
+    /// a muted device is heard again (both keys do that, the one that turns down too).
+    /// </summary>
+    public void StepVolume(int delta)
+    {
+        lock (_gate)
+        {
+            try
+            {
+                if (_disposed) return;
+                using var device = OpenOutput(VolumeDeviceChoice());
+                if (device is null) return;
+                var volume = device.AudioEndpointVolume;
+                var now = Convert.ToInt32(Math.Round(volume.MasterVolumeLevelScalar * 100, 0));
+                volume.MasterVolumeLevelScalar = Math.Clamp(now + delta, 0, 100) / 100f;
+                if (volume.Mute)
+                {
+                    volume.Mute = false;
+                }
+            }
+            catch (Exception ex)
+            {
+                ReportRenderFailure("change the audio volume", ex);
+            }
+        }
+    }
+
     // Null: the Windows default is the volume device.
     private AudioDeviceChoice? VolumeDeviceChoice()
     {
@@ -563,22 +591,7 @@ internal sealed class AudioEndpointService : IDisposable
             return GetDefaultDevice(DataFlow.Render);
         }
 
-        var devices = _enumerator.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active).ToList();
-        MMDevice? chosen = null;
-        try
-        {
-            chosen = Pick(choice, devices, device => device.ID, TryGetFriendlyName);
-        }
-        finally
-        {
-            foreach (var device in devices)
-            {
-                if (!ReferenceEquals(device, chosen))
-                {
-                    device.Dispose();
-                }
-            }
-        }
+        var chosen = FindOutput(_enumerator, choice);
 
         // The chosen one only: a volume meant for one device must not land on another. Its
         // absence is a state that lasts (a headset unplugged, a TV switched off), so it is
@@ -606,24 +619,95 @@ internal sealed class AudioEndpointService : IDisposable
     }
 
     /// <summary>
-    /// The chosen device among those that are there: the one with its id, else the first one of
-    /// its name. Null when it is not among them. The names are read only when no id matches.
+    /// The chosen output as an open device, or null while it is not there. The caller disposes it.
     /// </summary>
-    internal static T? Pick<T>(AudioDeviceChoice choice, IReadOnlyList<T> devices, Func<T, string?> id, Func<T, string?> name)
+    internal static MMDevice? FindOutput(MMDeviceEnumerator enumerator, AudioDeviceChoice choice)
+    {
+        List<MMDevice>? listed = null;
+        MMDevice? chosen = null;
+        try
+        {
+            chosen = Pick(
+                choice,
+                id => OutputById(enumerator, id),
+                () => listed = enumerator.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active).ToList(),
+                TryGetFriendlyName);
+            return chosen;
+        }
+        finally
+        {
+            foreach (var device in listed ?? [])
+            {
+                if (!ReferenceEquals(device, chosen))
+                {
+                    device.Dispose();
+                }
+            }
+        }
+    }
+
+    // What Windows answers for an id it does not have, and for a text that is no id at all.
+    private const int InvalidArgument = unchecked((int)0x80070057);
+
+    /// <summary>Whether Windows has an endpoint of this id, in any state: active, unplugged, disabled, or gone with its device.</summary>
+    internal static bool IsKnownEndpoint(MMDeviceEnumerator enumerator, string id)
+    {
+        try
+        {
+            using var device = enumerator.GetDevice(id);
+            return true;
+        }
+        catch (Exception ex) when (ex.HResult is NoDefaultDevice or InvalidArgument)
+        {
+            return false;
+        }
+    }
+
+    // One call to Windows, which is all the usual read takes. Any other failure than "no such
+    // id" is not taken for one: the caller reports it, and no other device is tried.
+    private static (bool Known, MMDevice? Active) OutputById(MMDeviceEnumerator enumerator, string id)
+    {
+        MMDevice device;
+        try
+        {
+            device = enumerator.GetDevice(id);
+        }
+        catch (Exception ex) when (ex.HResult is NoDefaultDevice or InvalidArgument)
+        {
+            return (false, null);
+        }
+
+        if (device.DataFlow == DataFlow.Render && device.State == DeviceState.Active)
+        {
+            return (true, device);
+        }
+
+        device.Dispose();
+        return (true, null);
+    }
+
+    /// <summary>
+    /// Which device is the chosen one now, or null when it is not there.
+    /// An id Windows still has is that device and no other: active, it is the one; unplugged or
+    /// switched off, it is away, and another device of its name is not taken for it. Only an id
+    /// Windows does not have at all (settings from another PC, or written by hand with the name
+    /// alone) leaves it to the name: the first active device that has it.
+    /// </summary>
+    /// <param name="byId">For an id: whether Windows has it, and the device when it is active.</param>
+    /// <param name="active">The active devices, asked only when the name decides.</param>
+    internal static T? Pick<T>(AudioDeviceChoice choice, Func<string, (bool Known, T? Active)> byId, Func<IReadOnlyList<T>> active, Func<T, string?> name)
         where T : class
     {
         if (!string.IsNullOrWhiteSpace(choice.Id))
         {
-            foreach (var device in devices)
+            var (known, device) = byId(choice.Id);
+            if (known)
             {
-                if (string.Equals(id(device), choice.Id, StringComparison.OrdinalIgnoreCase))
-                {
-                    return device;
-                }
+                return device;
             }
         }
 
-        foreach (var device in devices)
+        foreach (var device in active())
         {
             if (string.Equals(name(device), choice.Name, StringComparison.OrdinalIgnoreCase))
             {
@@ -767,10 +851,19 @@ internal sealed class AudioEndpointService : IDisposable
     }
 
     // A device came, went or changed its state. With a device chosen for the volume it may be
-    // that one. As above, this runs inside Windows' notification callback: the work is handed on.
-    private void OnDevicesChanged()
+    // that one: the one followed now, or, while none is followed, the chosen one coming back.
+    // A microphone or another output is neither, and plugging in one headset tells of several
+    // endpoints in a row. As above, this runs inside Windows' notification callback: the work
+    // is handed on.
+    private void OnDevicesChanged(string? deviceId)
     {
         if (_disposed || VolumeFollowsDefault)
+        {
+            return;
+        }
+
+        var followed = _followedId;
+        if (followed is not null && !string.Equals(deviceId, followed, StringComparison.OrdinalIgnoreCase))
         {
             return;
         }
