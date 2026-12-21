@@ -176,18 +176,20 @@ public sealed class AudioEndpointServiceTests
         using var log = NewLog();
         using var enumerator = new MMDeviceEnumerator();
         using var device = enumerator.GetDevice(other!.Id);
-        int Read() => Convert.ToInt32(Math.Round(device.AudioEndpointVolume.MasterVolumeLevelScalar * 100, 0));
+        using var defaultDevice = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+        static int Read(MMDevice of) => Convert.ToInt32(Math.Round(of.AudioEndpointVolume.MasterVolumeLevelScalar * 100, 0));
 
         var before = SynchronizationContext.Current;
         SynchronizationContext.SetSynchronizationContext(new NeverRunContext());
-        var volume = Read();
+        var volume = Read(device);
+        var defaultVolume = Read(defaultDevice);
         try
         {
             using var audio = new AudioEndpointService(log, () => new AudioDeviceChoice(other.Id, other.Name));
             using var told = new ManualResetEventSlim();
             audio.StateChanged += (_, _) => told.Set();
 
-            var defaultVolume = audio.GetDefaultOutputVolume();
+            Assert.Equal(defaultVolume, audio.GetDefaultOutputVolume());
             Assert.Equal(volume, audio.GetVolume());
 
             // A value neither device has now, so that it shows which of the two took it.
@@ -195,13 +197,19 @@ public sealed class AudioEndpointServiceTests
             audio.SetVolume(target);
 
             Assert.True(told.Wait(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken), "No notification came from the chosen device.");
-            Assert.Equal(target, Read());
+            Assert.Equal(target, Read(device));
             Assert.Equal(target, audio.GetVolume());
-            Assert.Equal(defaultVolume, audio.GetDefaultOutputVolume());
+            Assert.Equal(defaultVolume, Read(defaultDevice));
         }
         finally
         {
+            // Both, as they were: an app that set the wrong device has changed the default one.
             device.AudioEndpointVolume.MasterVolumeLevelScalar = volume / 100f;
+            if (Read(defaultDevice) != defaultVolume)
+            {
+                defaultDevice.AudioEndpointVolume.MasterVolumeLevelScalar = defaultVolume / 100f;
+            }
+
             SynchronizationContext.SetSynchronizationContext(before);
         }
     }
