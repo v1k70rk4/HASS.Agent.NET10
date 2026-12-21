@@ -28,11 +28,13 @@ Its settings are on the **Media player** page of the app (10.10.0+):
 
 - **Media player (tray app)**: the switch for the whole entity.
 - **Send the cover art to Home Assistant**: off, the entity keeps the title and the controls but shows no picture. Over the HA API the picture travels as base64 and is a third larger than over MQTT, which is one reason to switch it off.
-- **Volume device**: the output whose volume the media player sets, see [below](#the-volume-device).
+- **Volume device** (10.14.2+): the output whose volume the media player sets, see [below](#the-volume-device).
 - **Announcements**: see below.
 - **Turning the PC on and off from Home Assistant**: nothing to set on the PC. The media player's *turn on* and *turn off* live in the integration's options in Home Assistant (**Settings → Devices & services → HASS.Agent → Configure**) and are off until you turn them on there; the page tells which of sleep, hibernate and shutdown this PC allows, as ticked under **Capabilities → System commands**. The integration's [Entities](../integration/entities.md#turning-the-pc-on-and-off-with-the-media-player) page explains the options.
 
 ## The volume device
+
+> From 10.14.2.
 
 The media player's volume and mute work on the Windows default output device. On a PC with several outputs in use, where the default is not the one you turn up and down, **Volume device** on the **Media player** page chooses another one:
 
@@ -41,9 +43,11 @@ The media player's volume and mute work on the Windows default output device. On
 
 The **Volume** and **Muted** sensors and the `volume_up`, `volume_down` and `toggle_mute` [system commands](../commands/index.md) follow the same device, so they keep saying the same as the media player. The `volume_up` and `volume_down` commands move the volume by 5 % and leave the mute as it is, on any device; it is the media player's volume up and down that unmute.
 
-While the chosen device is not there (a headset unplugged, a TV switched off), the volume reads 0 and setting it does nothing: a volume meant for one device does not land on another. The log has a line when that starts and when the device is back, and the device stays chosen; the list on the page shows it as *not connected*.
+While the chosen device is not there (a headset unplugged, a TV switched off), the volume reads 0 and setting it does nothing: the app does not turn to another output in its place, as long as Windows still knows the chosen one. The log has a line when that starts and when the device is back, and the device stays chosen; the list on the page shows it as *not connected*.
 
-The app knows the device by its Windows id, so two devices of one name (two monitors of one model) are told apart, also while one of them is off. A device that Windows gave a new id (a headset paired again, a driver installed again) is a new device for the app too: choose it again on the page. The name alone decides only when Windows does not have the id at all, as in settings brought over from another PC.
+The app knows the device by its Windows id, so two devices of one name (two monitors of one model) are told apart, also while one of them is off. A device that Windows gave a new id (a headset paired again, a driver installed again) is a new device for the app too while Windows still lists the old one: choose it again on the page.
+
+The name decides only when Windows does not have the saved id at all: in settings brought over from another PC, or once Windows has dropped the old entry. The app then takes the first active output of the saved name by itself, with no new choice, and the volume and the mute go to that output; with two outputs of one name it may not be the one you meant, so choose the device on the page to settle it.
 
 An [announcement](#announcements) plays on the Windows default output, so its volume is set there, whatever is chosen here.
 
