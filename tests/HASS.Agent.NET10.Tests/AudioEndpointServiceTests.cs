@@ -214,6 +214,49 @@ public sealed class AudioEndpointServiceTests
         }
     }
 
+    [Fact]
+    public void A_device_that_was_away_tells_of_its_volume_once_it_is_the_chosen_one_again()
+    {
+        Assert.SkipUnless(HasDefaultOutput(), "This PC has no audio output device.");
+        var other = AnOutputThatIsNotTheDefault();
+        Assert.SkipUnless(other is not null, "This PC has one audio output device only.");
+        Assert.SkipUnless(
+            Environment.GetEnvironmentVariable("HASS_AGENT_AUDIO_TESTS") == "1",
+            "HASS_AGENT_AUDIO_TESTS is not set: this test changes the volume of an output device for a moment.");
+
+        using var log = NewLog();
+        using var enumerator = new MMDeviceEnumerator();
+        using var device = enumerator.GetDevice(other!.Id);
+        var volume = device.AudioEndpointVolume.MasterVolumeLevelScalar;
+
+        var before = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(new NeverRunContext());
+        try
+        {
+            // What the app sees when the chosen device is unplugged and plugged in again, or when
+            // another device is chosen in the window: first nothing under the choice, then a device.
+            var choice = new AudioDeviceChoice("{no-such-id}", "No such output " + Guid.NewGuid().ToString("N"));
+            using var audio = new AudioEndpointService(log, () => choice);
+            using var told = new ManualResetEventSlim();
+            audio.StateChanged += (_, _) => told.Set();
+            Assert.Equal(0, audio.GetVolume());
+
+            choice = new AudioDeviceChoice(other.Id, other.Name);
+            // The next read is where the app notices it, with no word from Windows.
+            Assert.Equal(Convert.ToInt32(Math.Round(volume * 100, 0)), audio.GetVolume());
+            told.Reset();
+
+            // Changed as the user would change it, not through the app.
+            device.AudioEndpointVolume.MasterVolumeLevelScalar = volume >= 0.5f ? volume - 0.07f : volume + 0.07f;
+            Assert.True(told.Wait(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken), "No notification came from the device that is the chosen one again.");
+        }
+        finally
+        {
+            device.AudioEndpointVolume.MasterVolumeLevelScalar = volume;
+            SynchronizationContext.SetSynchronizationContext(before);
+        }
+    }
+
     private static Output? AnOutputThatIsNotTheDefault()
     {
         try
