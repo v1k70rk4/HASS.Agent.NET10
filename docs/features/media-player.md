@@ -28,11 +28,13 @@ Its settings are on the **Media player** page of the app (10.10.0+):
 
 - **Media player (tray app)**: the switch for the whole entity.
 - **Send the cover art to Home Assistant**: off, the entity keeps the title and the controls but shows no picture. Over the HA API the picture travels as base64 and is a third larger than over MQTT, which is one reason to switch it off.
-- **Volume device**: the output whose volume the media player sets, see [below](#the-volume-device).
+- **Volume device** (10.14.2+): the output whose volume the media player sets, see [below](#the-volume-device).
 - **Announcements**: see below.
 - **Turning the PC on and off from Home Assistant**: nothing to set on the PC. The media player's *turn on* and *turn off* live in the integration's options in Home Assistant (**Settings → Devices & services → HASS.Agent → Configure**) and are off until you turn them on there; the page tells which of sleep, hibernate and shutdown this PC allows, as ticked under **Capabilities → System commands**. The integration's [Entities](../integration/entities.md#turning-the-pc-on-and-off-with-the-media-player) page explains the options.
 
 ## The volume device
+
+> From 10.14.2.
 
 The media player's volume and mute work on the Windows default output device. On a PC with several outputs in use, where the default is not the one you turn up and down, **Volume device** on the **Media player** page chooses another one:
 
