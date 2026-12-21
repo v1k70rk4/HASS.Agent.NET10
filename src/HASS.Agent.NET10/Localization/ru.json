@@ -104,7 +104,10 @@
       "About.ProxyTestFailed",
       "About.ProxyNotUsable",
       "About.ProxyChangedMeanwhile",
-      "About.SettingsChangedCheckAgain"
+      "About.SettingsChangedCheckAgain",
+      "Mp.VolumeDevice",
+      "Mp.VolumeDeviceHint",
+      "Mp.VolumeDeviceAway"
     ]
   },
   "strings": {
@@ -283,6 +286,9 @@
     "Mp.Player": "Медиаплеер",
     "Mp.PlayerHelp": "Воспроизводимое на этом ПК отображается как медиаплеер Home Assistant: название, воспроизведение/пауза, пропуск, перемотка, громкость и обложка.",
     "Mp.CoverArt": "Передавать обложку в Home Assistant",
+    "Mp.VolumeDevice": "Устройство громкости",
+    "Mp.VolumeDeviceHint": "Выход, громкость и отключение звука которого задаёт медиаплеер. Датчики «Громкость» и «Звук отключён» и команды громкости тоже следуют за ним. Оповещение воспроизводится на выходе Windows по умолчанию, что бы ни было выбрано здесь.",
+    "Mp.VolumeDeviceAway": "(не подключено)",
     "Mp.Announcements": "Оповещения",
     "Mp.AnnouncementsHelp": "Действие play_media с параметром announce (TTS, звук дверного звонка) должно быть слышно даже при отключённом звуке ПК.",
     "Mp.AnnounceVolume": "Включить звук и установить громкость для оповещения, затем восстановить прежние настройки",

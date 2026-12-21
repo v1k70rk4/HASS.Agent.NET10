@@ -791,6 +791,32 @@ public class MediaPlayerTests
         kept.Normalize();
         Assert.Equal(35, kept.AnnouncementVolume);
     }
+
+    [Fact]
+    public void The_volume_device_is_the_windows_default_unless_a_name_is_set()
+    {
+        Assert.Null(new CompanionSettings().VolumeDevice);
+
+        // A null in the file (an edit by hand) is the default, as an empty text is.
+        var edited = new CompanionSettings { VolumeDevice = new AudioDeviceChoice(null!, null!) };
+        edited.Normalize();
+        Assert.Null(edited.VolumeDevice);
+
+        // An id without a name is no choice: the window could not show whose it is.
+        var idOnly = new CompanionSettings { VolumeDevice = new AudioDeviceChoice("{0.0.0.00000000}.{aaaa}", "  ") };
+        idOnly.Normalize();
+        Assert.Null(idOnly.VolumeDevice);
+
+        var chosen = new CompanionSettings { VolumeDevice = new AudioDeviceChoice(" {0.0.0.00000000}.{aaaa} ", " Speakers (USB Audio) ") };
+        chosen.Normalize();
+        Assert.Equal(new AudioDeviceChoice("{0.0.0.00000000}.{aaaa}", "Speakers (USB Audio)"), chosen.VolumeDevice);
+
+        // A name alone is a choice: the device is found by it.
+        var nameOnly = new CompanionSettings { VolumeDevice = new AudioDeviceChoice(null!, "Speakers (USB Audio)") };
+        nameOnly.Normalize();
+        Assert.Equal(new AudioDeviceChoice(string.Empty, "Speakers (USB Audio)"), nameOnly.VolumeDevice);
+    }
+
 }
 
 public class SystemHealthTests

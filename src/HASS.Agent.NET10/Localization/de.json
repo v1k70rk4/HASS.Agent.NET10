@@ -128,7 +128,10 @@
       "About.ProxyTestFailed",
       "About.ProxyNotUsable",
       "About.ProxyChangedMeanwhile",
-      "About.SettingsChangedCheckAgain"
+      "About.SettingsChangedCheckAgain",
+      "Mp.VolumeDevice",
+      "Mp.VolumeDeviceHint",
+      "Mp.VolumeDeviceAway"
     ]
   },
   "strings": {
@@ -307,6 +310,9 @@
     "Mp.Player": "Mediaplayer",
     "Mp.PlayerHelp": "Was auf diesem PC abgespielt wird, als Mediaplayer in Home Assistant: Titel, Wiedergabe / Pause, Überspringen, Spulen, Lautstärke, Cover.",
     "Mp.CoverArt": "Das Cover an Home Assistant senden",
+    "Mp.VolumeDevice": "Lautstärke-Gerät",
+    "Mp.VolumeDeviceHint": "Die Ausgabe, deren Lautstärke und Stummschaltung der Mediaplayer einstellt. Die Sensoren Lautstärke und Stummgeschaltet und die Lautstärke-Befehle folgen ihr ebenfalls. Eine Durchsage wird auf der Windows-Standardausgabe abgespielt, egal was hier gewählt ist.",
+    "Mp.VolumeDeviceAway": "(nicht verbunden)",
     "Mp.Announcements": "Durchsagen",
     "Mp.AnnouncementsHelp": "Eine play_media-Aktion, die mit announce gesendet wird (TTS, ein Türklingelton), soll gehört werden, auch auf einem stummgeschalteten PC.",
     "Mp.AnnounceVolume": "Für eine Durchsage die Stummschaltung aufheben und die Lautstärke einstellen, danach zurücksetzen",

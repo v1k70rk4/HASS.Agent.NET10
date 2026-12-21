@@ -4,6 +4,11 @@
     "name": "中文(简体)",
     "cultures": [
       "zh-Hans"
+    ],
+    "todo": [
+      "Mp.VolumeDevice",
+      "Mp.VolumeDeviceHint",
+      "Mp.VolumeDeviceAway"
     ]
   },
   "strings": {
@@ -182,6 +187,9 @@
     "Mp.Player": "播放控制",
     "Mp.PlayerHelp": "在HomeAssistant中注册为媒体播放器，可控制PC的播放状态，可显示标题、封面，可控制播放/暂停、切歌、进度条和音量。",
     "Mp.CoverArt": "专辑封面发送到HomeAssistant",
+    "Mp.VolumeDevice": "音量设备",
+    "Mp.VolumeDeviceHint": "播放控制调节音量和静音的输出设备。音量和静音状态传感器以及音量命令也跟随它。通知音始终在Windows默认输出设备上播放，与此处的选择无关。",
+    "Mp.VolumeDeviceAway": "（未连接）",
     "Mp.Announcements": "通知音",
     "Mp.AnnouncementsHelp": "此功能可让静音的设备，在需要播放音频时，临时调高音量播放音频(包括但不限于TTS，提示音等)，播放完成后会自动恢复原有音量。",
     "Mp.AnnounceVolume": "取消静音并设置音量，之后自动恢复到原有音量。",

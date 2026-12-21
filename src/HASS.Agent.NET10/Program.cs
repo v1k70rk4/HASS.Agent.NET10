@@ -251,7 +251,9 @@ internal static class Program
         using var trayContext = new TrayApplicationContext(settings, paths, log, kiosk);
         using var monitorPowerStateService = new MonitorPowerStateService();
         using var sessionPowerWatcher = new SessionPowerWatcher();
-        using var audioEndpointService = new AudioEndpointService(log);
+        // The settings are asked at every read: a device chosen in the window applies on Save.
+        // The choice is one object, so a read never sees the name of one save with the id of another.
+        using var audioEndpointService = new AudioEndpointService(log, () => settings.VolumeDevice);
         using var mediaSessionService = new MediaSessionService(log, audioEndpointService, settings);
         // The Sendspin player of Music Assistant: off unless turned on, tray app only, and only in
         // the session at the PC's screen; it reads its settings again when that session changes.
