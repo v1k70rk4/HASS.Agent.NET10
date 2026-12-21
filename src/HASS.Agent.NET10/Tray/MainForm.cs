@@ -6,6 +6,7 @@ using System.Windows.Forms;
 using HASS.Agent.Companion.Configuration;
 using HASS.Agent.Companion.Localization;
 using HASS.Agent.Companion.Logging;
+using HASS.Agent.Companion.Media;
 using HASS.Agent.Companion.Media.Sendspin;
 using HASS.Agent.Companion.Mqtt;
 using HASS.Agent.Companion.Networking;
@@ -106,6 +107,7 @@ internal sealed class MainForm : Form
     private readonly CheckBox _webViewKeepLoaded = new();
     private readonly CheckBox _capMedia = new();
     private readonly CheckBox _mediaCoverArt = new();
+    private readonly ComboBox _volumeDevice = new() { DropDownStyle = ComboBoxStyle.DropDownList };
     private readonly CheckBox _announceVolumeEnabled = new();
     private readonly NumericUpDown _announceVolume = new() { Minimum = 1, Maximum = 100, Increment = 5 };
     private readonly CheckBox _announcePausesMedia = new();
@@ -1428,13 +1430,28 @@ internal sealed class MainForm : Form
 
         AddPageTitle(page, S("Mp.Title"));
 
-        var card1 = MakeCard(page, 28, 56, 600, 150, S("Mp.Player"));
+        var card1 = MakeCard(page, 28, 56, 600, 230, S("Mp.Player"));
         AddCardHelp(card1, S("Mp.PlayerHelp"));
         var y = 78;
         y = AddCheck(card1, _capMedia, S("Cap.MediaPlayer"), y);
-        AddCheck(card1, _mediaCoverArt, S("Mp.CoverArt"), y);
+        y = AddCheck(card1, _mediaCoverArt, S("Mp.CoverArt"), y);
+        y = AddField(card1, S("Mp.VolumeDevice"), _volumeDevice, y + 2, labelWidth: 180, inputWidth: 300);
+        // A device plugged in since the window opened is in the list when it drops down.
+        _volumeDevice.DropDown += (_, _) =>
+        {
+            var current = _volumeDevice.SelectedItem as OutputDeviceItem;
+            FillVolumeDevices(current?.Id ?? string.Empty, current?.Name ?? string.Empty);
+        };
+        // Three lines of 8.5 pt text in the longer translations at the design width.
+        var volumeHint = new Label
+        {
+            Text = S("Mp.VolumeDeviceHint"), Location = Pt(20, y + 2), Size = Sz(560, 48),
+            ForeColor = TextMuted, Font = new Font("Segoe UI", 8.5F), UseMnemonic = false
+        };
+        card1.Controls.Add(volumeHint);
+        FollowCardWidth(card1, volumeHint);
 
-        var card2 = MakeCard(page, 28, 226, 600, 190, S("Mp.Announcements"));
+        var card2 = MakeCard(page, 28, 306, 600, 190, S("Mp.Announcements"));
         AddCardHelp(card2, S("Mp.AnnouncementsHelp"));
         y = 78;
         y = AddCheck(card2, _announceVolumeEnabled, S("Mp.AnnounceVolume"), y);
@@ -1452,7 +1469,7 @@ internal sealed class MainForm : Form
 
         // Nothing to set here: turning the PC on and off from the media player lives in the
         // integration's options, and the PC's part is the commands it allows on Capabilities.
-        var card3 = MakeCard(page, 28, 436, 600, 266, S("Mp.Power"));
+        var card3 = MakeCard(page, 28, 516, 600, 266, S("Mp.Power"));
         // Six lines of 8.5 pt text in Hungarian at the design width.
         var powerHelp = new Label
         {
@@ -1475,7 +1492,7 @@ internal sealed class MainForm : Form
         card3.Controls.Add(_powerCommandsState);
         FollowCardWidth(card3, _powerCommandsState);
 
-        BuildSendspinCard(page, 722);
+        BuildSendspinCard(page, 802);
 
         return page;
     }
@@ -1555,6 +1572,56 @@ internal sealed class MainForm : Form
         }
 
         _sendspinServer.Enabled = _sendspinEnabled.Checked && _sendspinConnect.Checked;
+    }
+
+    /// <summary>An output device in the volume device list. Shown by its name, kept by its id too.</summary>
+    private sealed record OutputDeviceItem(string Id, string Name)
+    {
+        public override string ToString() => Name;
+    }
+
+    // The output devices there are now, with the chosen one selected: found as the app finds
+    // it, by its id and then by its name. One that is not there now (a headset unplugged) stays
+    // in the list, so that saving the window does not lose it.
+    /// <param name="name">The chosen device's name; empty for the Windows default.</param>
+    private void FillVolumeDevices(string id, string name)
+    {
+        var items = new List<OutputDeviceItem>();
+        try
+        {
+            using var enumerator = new NAudio.CoreAudioApi.MMDeviceEnumerator();
+            foreach (var device in enumerator.EnumerateAudioEndPoints(NAudio.CoreAudioApi.DataFlow.Render, NAudio.CoreAudioApi.DeviceState.Active))
+            {
+                using (device)
+                {
+                    items.Add(new OutputDeviceItem(device.ID, device.FriendlyName));
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _log.Debug($"Unable to list the audio outputs: {ex.Message}");
+        }
+
+        OutputDeviceItem? chosen = null;
+        if (!string.IsNullOrWhiteSpace(name))
+        {
+            chosen = AudioEndpointService.Pick(new AudioDeviceChoice(id, name), items, item => item.Id, item => item.Name);
+            if (chosen is null)
+            {
+                chosen = new OutputDeviceItem(id, name);
+                items.Add(chosen);
+            }
+        }
+
+        _volumeDevice.Items.Clear();
+        _volumeDevice.Items.Add(S("Mp.SendspinDefaultDevice"));
+        foreach (var item in items.OrderBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase))
+        {
+            _volumeDevice.Items.Add(item);
+        }
+
+        _volumeDevice.SelectedIndex = chosen is null ? 0 : _volumeDevice.Items.IndexOf(chosen);
     }
 
     // The output devices there are now, the one in the settings too when it is not there (a TV
@@ -3702,6 +3769,7 @@ internal sealed class MainForm : Form
         _notificationName.Enabled = _settings.CustomNotificationNameEnabled;
         _capMedia.Checked = _settings.MqttMediaPlayerEnabled;
         _mediaCoverArt.Checked = _settings.MediaPlayerCoverArtEnabled;
+        FillVolumeDevices(_settings.VolumeDeviceId, _settings.VolumeDevice);
         _announceVolumeEnabled.Checked = _settings.AnnouncementVolumeEnabled;
         _announceVolume.Value = Math.Clamp(_settings.AnnouncementVolume, 1, 100);
         _announceVolume.Enabled = _settings.AnnouncementVolumeEnabled;
@@ -4235,6 +4303,9 @@ internal sealed class MainForm : Form
         _settings.CustomNotificationName = _notificationName.Text.Trim();
         _settings.MqttMediaPlayerEnabled = _capMedia.Checked;
         _settings.MediaPlayerCoverArtEnabled = _mediaCoverArt.Checked;
+        var volumeDevice = _volumeDevice.SelectedItem as OutputDeviceItem;
+        _settings.VolumeDevice = volumeDevice?.Name ?? string.Empty;
+        _settings.VolumeDeviceId = volumeDevice?.Id ?? string.Empty;
         _settings.AnnouncementVolumeEnabled = _announceVolumeEnabled.Checked;
         _settings.AnnouncementVolume = (int)_announceVolume.Value;
         _settings.AnnouncementPausesMedia = _announcePausesMedia.Checked;

@@ -277,6 +277,19 @@ internal sealed class CompanionSettings
     public bool MediaPlayerCoverArtEnabled { get; set; } = true;
 
     /// <summary>
+    /// The output device whose volume and mute the media player, the Volume and Muted sensors and
+    /// the volume commands work with, by its Windows name; empty for the Windows default, followed
+    /// when it changes.
+    /// </summary>
+    public string VolumeDevice { get; set; } = string.Empty;
+
+    /// <summary>
+    /// The same device by its Windows endpoint id, which tells two devices of one name apart. The
+    /// name finds the device when no device has this id any more (a driver installed again).
+    /// </summary>
+    public string VolumeDeviceId { get; set; } = string.Empty;
+
+    /// <summary>
     /// An announcement from Home Assistant (play_media with announce) is heard: the PC is unmuted and set
     /// to <see cref="AnnouncementVolume"/> while it plays, then the volume and the mute go back to what they were.
     /// </summary>
@@ -502,6 +515,10 @@ internal sealed class CompanionSettings
         ScreenshotQuality = ScreenshotQuality <= 0
             ? ScreenCapture.DefaultQuality
             : Math.Clamp(ScreenshotQuality, ScreenCapture.LowestQuality, ScreenCapture.HighestQuality);
+
+        // No name, no device: an id alone would point at a device nobody can see in the window.
+        VolumeDevice = (VolumeDevice ?? string.Empty).Trim();
+        VolumeDeviceId = VolumeDevice.Length == 0 ? string.Empty : (VolumeDeviceId ?? string.Empty).Trim();
 
         SendspinOutputDevice = (SendspinOutputDevice ?? string.Empty).Trim();
         SendspinServerAddress = (SendspinServerAddress ?? string.Empty).Trim();

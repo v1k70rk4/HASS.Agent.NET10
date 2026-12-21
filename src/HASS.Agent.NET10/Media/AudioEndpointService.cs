@@ -5,12 +5,24 @@ using NAudio.CoreAudioApi.Interfaces;
 
 namespace HASS.Agent.Companion.Media;
 
+/// <summary>
+/// An output device chosen in the settings: by its Windows endpoint id, and by its name when no
+/// device has that id.
+/// </summary>
+internal sealed record AudioDeviceChoice(string Id, string Name);
+
 internal sealed class AudioEndpointService : IDisposable
 {
     private readonly FileLog _log;
+    private readonly Func<AudioDeviceChoice?>? _volumeDevice;
     private readonly MMDeviceEnumerator _enumerator;
     private readonly MMDeviceNotificationClient? _notifications;
     private MMDevice? _renderDevice;
+    // The id of the device the volume notifications were last asked from, also when asking failed:
+    // a failure is not tried again on every read.
+    private string? _followedId;
+    // The name of the chosen device while it is not there: logged when that starts and when it ends.
+    private string? _awayVolumeDevice;
     private readonly object _gate = new();
     private bool _disposed;
 
@@ -22,9 +34,14 @@ internal sealed class AudioEndpointService : IDisposable
     private bool _noRenderDevice;
     private bool _captureSessionsFailed;
 
-    public AudioEndpointService(FileLog log)
+    /// <param name="volumeDevice">
+    /// The output device whose volume and mute are read and set, or null (also as its answer) for
+    /// the Windows default. Asked at every read, so a change in the settings applies by itself.
+    /// </param>
+    public AudioEndpointService(FileLog log, Func<AudioDeviceChoice?>? volumeDevice = null)
     {
         _log = log;
+        _volumeDevice = volumeDevice;
         _enumerator = new MMDeviceEnumerator();
 
         try
@@ -43,6 +60,9 @@ internal sealed class AudioEndpointService : IDisposable
                     StateChanged?.Invoke(this, EventArgs.Empty);
                 }
             };
+            _notifications.DeviceStateChanged += (_, _) => OnDevicesChanged();
+            _notifications.DeviceAdded += (_, _) => OnDevicesChanged();
+            _notifications.DeviceRemoved += (_, _) => OnDevicesChanged();
         }
         catch (Exception ex)
         {
@@ -52,7 +72,10 @@ internal sealed class AudioEndpointService : IDisposable
         SubscribeRenderDevice();
     }
 
-    /// <summary>Raised on volume/mute change or default output device change — drives push updates.</summary>
+    /// <summary>
+    /// Raised on volume/mute change or default output device change, and when a device chosen for
+    /// the volume comes or goes — drives push updates.
+    /// </summary>
     public event EventHandler? StateChanged;
 
     // All audio COM access is serialized through _gate. Concurrent access during an
@@ -60,39 +83,74 @@ internal sealed class AudioEndpointService : IDisposable
     // powers off) deadlocks inside the WASAPI COM layer (Marshal.ReleaseComObject),
     // which froze the push update, the media loop and the device-change callback.
 
-    public int GetVolume()
+    /// <summary>
+    /// False when a device is chosen for the volume. The volume keys of Windows work on the default
+    /// device only, so a caller that would press one has to set the volume itself then.
+    /// </summary>
+    public bool VolumeFollowsDefault => VolumeDeviceChoice() is null;
+
+    /// <summary>The volume of the volume device: the chosen one, or the Windows default. 0 while a chosen device is not there.</summary>
+    public int GetVolume() => ReadVolume(ofDefault: false);
+
+    /// <summary>The mute of the volume device. False while a chosen device is not there.</summary>
+    public bool GetMuted() => ReadMuted(ofDefault: false);
+
+    /// <summary>The volume of the Windows default output, whatever is chosen for the volume: where a sound of the app's own plays.</summary>
+    public int GetDefaultOutputVolume() => ReadVolume(ofDefault: true);
+
+    /// <summary>The mute of the Windows default output, whatever is chosen for the volume.</summary>
+    public bool GetDefaultOutputMuted() => ReadMuted(ofDefault: true);
+
+    private int ReadVolume(bool ofDefault)
     {
         lock (_gate)
         {
             try
             {
                 if (_disposed) return 0;
-                using var device = GetDefaultDevice(DataFlow.Render);
+                var choice = ofDefault ? null : VolumeDeviceChoice();
+                if (!ofDefault && choice is null)
+                {
+                    // Back on the Windows default: the device that was away is not waited for.
+                    _awayVolumeDevice = null;
+                }
+
+                using var device = OpenOutput(choice);
+                if (!ofDefault)
+                {
+                    FollowVolumeDevice(device);
+                }
+
+                if (device is null) return 0;
                 var volume = Convert.ToInt32(Math.Round(device.AudioEndpointVolume.MasterVolumeLevelScalar * 100, 0));
-                RenderDeviceFound();
+                if (choice is null)
+                {
+                    RenderDeviceFound();
+                }
+
                 return volume;
             }
             catch (Exception ex)
             {
-                ReportRenderFailure("read default audio volume", ex);
+                ReportRenderFailure("read the audio volume", ex);
                 return 0;
             }
         }
     }
 
-    public bool GetMuted()
+    private bool ReadMuted(bool ofDefault)
     {
         lock (_gate)
         {
             try
             {
                 if (_disposed) return false;
-                using var device = GetDefaultDevice(DataFlow.Render);
-                return device.AudioEndpointVolume.Mute;
+                using var device = OpenOutput(ofDefault ? null : VolumeDeviceChoice());
+                return device is not null && device.AudioEndpointVolume.Mute;
             }
             catch (Exception ex)
             {
-                ReportRenderFailure("read default audio mute state", ex);
+                ReportRenderFailure("read the audio mute state", ex);
                 return false;
             }
         }
@@ -441,41 +499,153 @@ internal sealed class AudioEndpointService : IDisposable
         }
     }
 
-    public void SetVolume(int volume)
+    /// <summary>Sets the volume of the volume device. Nothing happens while a chosen device is not there.</summary>
+    public void SetVolume(int volume) => WriteVolume(volume, ofDefault: false);
+
+    /// <summary>Sets the mute of the volume device. Nothing happens while a chosen device is not there.</summary>
+    public void SetMuted(bool muted) => WriteMuted(muted, ofDefault: false);
+
+    /// <summary>Sets the volume of the Windows default output, whatever is chosen for the volume.</summary>
+    public void SetDefaultOutputVolume(int volume) => WriteVolume(volume, ofDefault: true);
+
+    /// <summary>Sets the mute of the Windows default output, whatever is chosen for the volume.</summary>
+    public void SetDefaultOutputMuted(bool muted) => WriteMuted(muted, ofDefault: true);
+
+    private void WriteVolume(int volume, bool ofDefault)
     {
         lock (_gate)
         {
             try
             {
                 if (_disposed) return;
-                using var device = GetDefaultDevice(DataFlow.Render);
+                using var device = OpenOutput(ofDefault ? null : VolumeDeviceChoice());
+                if (device is null) return;
                 device.AudioEndpointVolume.MasterVolumeLevelScalar = Math.Clamp(volume, 0, 100) / 100f;
             }
             catch (Exception ex)
             {
-                ReportRenderFailure("set default audio volume", ex);
+                ReportRenderFailure("set the audio volume", ex);
             }
         }
     }
 
-    public void SetMuted(bool muted)
+    private void WriteMuted(bool muted, bool ofDefault)
     {
         lock (_gate)
         {
             try
             {
                 if (_disposed) return;
-                using var device = GetDefaultDevice(DataFlow.Render);
+                using var device = OpenOutput(ofDefault ? null : VolumeDeviceChoice());
+                if (device is null) return;
                 device.AudioEndpointVolume.Mute = muted;
             }
             catch (Exception ex)
             {
-                ReportRenderFailure("set default audio mute state", ex);
+                ReportRenderFailure("set the audio mute state", ex);
             }
         }
     }
 
-    // Subscribes volume/mute notifications on the current default render device.
+    // Null: the Windows default is the volume device.
+    private AudioDeviceChoice? VolumeDeviceChoice()
+    {
+        var choice = _volumeDevice?.Invoke();
+        return choice is null || string.IsNullOrWhiteSpace(choice.Name) ? null : choice;
+    }
+
+    // Caller holds _gate. The output to read or set: the default one for no choice, which throws
+    // when there is none; else the chosen one, or null while it is not there.
+    private MMDevice? OpenOutput(AudioDeviceChoice? choice)
+    {
+        if (choice is null)
+        {
+            return GetDefaultDevice(DataFlow.Render);
+        }
+
+        var devices = _enumerator.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active).ToList();
+        MMDevice? chosen = null;
+        try
+        {
+            chosen = Pick(choice, devices, device => device.ID, TryGetFriendlyName);
+        }
+        finally
+        {
+            foreach (var device in devices)
+            {
+                if (!ReferenceEquals(device, chosen))
+                {
+                    device.Dispose();
+                }
+            }
+        }
+
+        // The chosen one only: a volume meant for one device must not land on another. Its
+        // absence is a state that lasts (a headset unplugged, a TV switched off), so it is
+        // logged when it starts and when it ends.
+        if (chosen is null)
+        {
+            if (!string.Equals(_awayVolumeDevice, choice.Name, StringComparison.OrdinalIgnoreCase))
+            {
+                _awayVolumeDevice = choice.Name;
+                _log.Info($"The output device chosen for the volume, '{choice.Name}', is not there; its volume and mute are unavailable until it is back.");
+            }
+        }
+        else if (_awayVolumeDevice is not null)
+        {
+            // Said of the device that was away, not of another one chosen in the meantime.
+            if (string.Equals(_awayVolumeDevice, choice.Name, StringComparison.OrdinalIgnoreCase))
+            {
+                _log.Info($"The output device chosen for the volume, '{choice.Name}', is there again.");
+            }
+
+            _awayVolumeDevice = null;
+        }
+
+        return chosen;
+    }
+
+    /// <summary>
+    /// The chosen device among those that are there: the one with its id, else the first one of
+    /// its name. Null when it is not among them. The names are read only when no id matches.
+    /// </summary>
+    internal static T? Pick<T>(AudioDeviceChoice choice, IReadOnlyList<T> devices, Func<T, string?> id, Func<T, string?> name)
+        where T : class
+    {
+        if (!string.IsNullOrWhiteSpace(choice.Id))
+        {
+            foreach (var device in devices)
+            {
+                if (string.Equals(id(device), choice.Id, StringComparison.OrdinalIgnoreCase))
+                {
+                    return device;
+                }
+            }
+        }
+
+        foreach (var device in devices)
+        {
+            if (string.Equals(name(device), choice.Name, StringComparison.OrdinalIgnoreCase))
+            {
+                return device;
+            }
+        }
+
+        return null;
+    }
+
+    // Caller holds _gate. The notifications are wanted from the device the volume is read from.
+    // A change of the choice in the settings, and a device that came back without Windows
+    // telling of it, are noticed here, at the next read.
+    private void FollowVolumeDevice(MMDevice? device)
+    {
+        if (!string.Equals(device?.ID, _followedId, StringComparison.Ordinal))
+        {
+            SubscribeRenderDevice();
+        }
+    }
+
+    // Subscribes volume/mute notifications on the volume device: the chosen one, or the default.
     private void SubscribeRenderDevice()
     {
         lock (_gate)
@@ -489,13 +659,25 @@ internal sealed class AudioEndpointService : IDisposable
 
             try
             {
-                _renderDevice = _enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+                var choice = VolumeDeviceChoice();
+                _renderDevice = OpenOutput(choice);
+                if (_renderDevice is null)
+                {
+                    return;
+                }
+
+                // Before the asking: one that fails is not asked again at every read.
+                _followedId = _renderDevice.ID;
                 VolumeNotificationsOf(_renderDevice).OnVolumeNotification += OnVolumeNotification;
-                RenderDeviceFound();
+                if (choice is null)
+                {
+                    RenderDeviceFound();
+                }
             }
             catch (Exception ex)
             {
                 ReportRenderFailure("subscribe to audio volume notifications", ex);
+                try { _renderDevice?.Dispose(); } catch { }
                 _renderDevice = null;
             }
         }
@@ -546,6 +728,7 @@ internal sealed class AudioEndpointService : IDisposable
 
     private void UnsubscribeRenderDevice()
     {
+        _followedId = null;
         if (_renderDevice is null)
         {
             return;
@@ -576,6 +759,22 @@ internal sealed class AudioEndpointService : IDisposable
         // WASAPI lock. Doing COM work here (re-subscribe disposes MMDevice →
         // ReleaseComObject) deadlocks against that lock. Defer to a background thread
         // so the callback returns immediately and frees the WASAPI lock.
+        Task.Run(() =>
+        {
+            SubscribeRenderDevice();
+            StateChanged?.Invoke(this, EventArgs.Empty);
+        });
+    }
+
+    // A device came, went or changed its state. With a device chosen for the volume it may be
+    // that one. As above, this runs inside Windows' notification callback: the work is handed on.
+    private void OnDevicesChanged()
+    {
+        if (_disposed || VolumeFollowsDefault)
+        {
+            return;
+        }
+
         Task.Run(() =>
         {
             SubscribeRenderDevice();

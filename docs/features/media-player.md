@@ -15,7 +15,7 @@ The active Windows media session in Home Assistant as a `media_player` entity:
 - TTS playback (Home Assistant's TTS engine makes the audio, the PC plays it)
 - announcements, which are heard even on a muted PC
 
-The media player uses the Windows global media transport sessions for playback control and the default Windows audio endpoint for volume and mute, so it follows whatever plays: Spotify, a browser, the Movies & TV app, a game. It is handled by the tray app, since the session belongs to the logged-in user.
+The media player uses the Windows global media transport sessions for playback control and a Windows audio endpoint for volume and mute (the default output, unless you [choose another one](#the-volume-device)), so it follows whatever plays: Spotify, a browser, the Movies & TV app, a game. It is handled by the tray app, since the session belongs to the logged-in user.
 
 <figure class="shot" markdown>
 ![The Media player page of the app](../images/ui-media-player.png){ width="700" }
@@ -28,8 +28,22 @@ Its settings are on the **Media player** page of the app (10.10.0+):
 
 - **Media player (tray app)**: the switch for the whole entity.
 - **Send the cover art to Home Assistant**: off, the entity keeps the title and the controls but shows no picture. Over the HA API the picture travels as base64 and is a third larger than over MQTT, which is one reason to switch it off.
+- **Volume device**: the output whose volume the media player sets, see [below](#the-volume-device).
 - **Announcements**: see below.
 - **Turning the PC on and off from Home Assistant**: nothing to set on the PC. The media player's *turn on* and *turn off* live in the integration's options in Home Assistant (**Settings → Devices & services → HASS.Agent → Configure**) and are off until you turn them on there; the page tells which of sleep, hibernate and shutdown this PC allows, as ticked under **Capabilities → System commands**. The integration's [Entities](../integration/entities.md#turning-the-pc-on-and-off-with-the-media-player) page explains the options.
+
+## The volume device
+
+The media player's volume and mute work on the Windows default output device. On a PC with several outputs in use, where the default is not the one you turn up and down, **Volume device** on the **Media player** page chooses another one:
+
+- **Windows default**: as before, and the device is followed when the default changes.
+- **An output device of the PC**: the media player's volume slider, mute, volume up and volume down in Home Assistant work on this device, and the volume and the mute it shows are this device's. Nothing is re-routed: the default output of Windows stays what it was.
+
+The **Volume** and **Muted** sensors and the `volume_up`, `volume_down` and `toggle_mute` [system commands](../commands/index.md) follow the same device, so they keep saying the same as the media player.
+
+While the chosen device is not there (a headset unplugged, a TV switched off), the volume reads 0 and setting it does nothing: a volume meant for one device does not land on another. The log has a line when that starts and when the device is back, and the device stays chosen. The app knows the device by its Windows id, so two devices of one name are told apart, and by its name when the id is gone (after a driver was installed again).
+
+An [announcement](#announcements) plays on the Windows default output, so its volume is set there, whatever is chosen here.
 
 ## Announcements
 

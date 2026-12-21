@@ -30,6 +30,9 @@ internal sealed class MediaSessionService : IDisposable
     // unwinding at the same moment), so each transition runs to its end before the next.
     private readonly SemaphoreSlim _lifecycle = new(1, 1);
 
+    // What one press of a Windows volume key changes, in percent.
+    private const int VolumeKeyStep = 2;
+
     // What an announcement changed on the PC, kept until the announcement is over so that
     // it can be undone: the user's own volume and mute, and the session it paused.
     private sealed record AnnouncementRestore(int Volume, bool Muted, GlobalSystemMediaTransportControlsSession? PausedSession);
@@ -166,11 +169,27 @@ internal sealed class MediaSessionService : IDisposable
 
         switch (commandName)
         {
+            // The volume keys work on the Windows default output. With another device chosen
+            // for the volume, the same step is taken on that one.
             case "volumeup":
-                MediaKeySender.VolumeUp();
+                if (_audioEndpoint.VolumeFollowsDefault)
+                {
+                    MediaKeySender.VolumeUp();
+                }
+                else
+                {
+                    _audioEndpoint.SetVolume(_audioEndpoint.GetVolume() + VolumeKeyStep);
+                }
                 break;
             case "volumedown":
-                MediaKeySender.VolumeDown();
+                if (_audioEndpoint.VolumeFollowsDefault)
+                {
+                    MediaKeySender.VolumeDown();
+                }
+                else
+                {
+                    _audioEndpoint.SetVolume(_audioEndpoint.GetVolume() - VolumeKeyStep);
+                }
                 break;
             case "setvolume":
                 if (TryGetInt(command.Data, out var volume))
@@ -183,9 +202,13 @@ internal sealed class MediaSessionService : IDisposable
                 {
                     _audioEndpoint.SetMuted(muted);
                 }
-                else
+                else if (_audioEndpoint.VolumeFollowsDefault)
                 {
                     MediaKeySender.MuteToggle();
+                }
+                else
+                {
+                    _audioEndpoint.SetMuted(!_audioEndpoint.GetMuted());
                 }
                 break;
             case "play":
@@ -705,7 +728,9 @@ internal sealed class MediaSessionService : IDisposable
                 }
             }
 
-            _announcementRestore = new AnnouncementRestore(_audioEndpoint.GetVolume(), _audioEndpoint.GetMuted(), paused);
+            // The sound plays on the Windows default output, so that is the one to make heard,
+            // also when another device is chosen for the volume.
+            _announcementRestore = new AnnouncementRestore(_audioEndpoint.GetDefaultOutputVolume(), _audioEndpoint.GetDefaultOutputMuted(), paused);
 
             // Before the volume goes up: the Sendspin player would be as loud as the announcement.
             if (AnnouncementActiveChanged is { } ducking)
@@ -717,8 +742,8 @@ internal sealed class MediaSessionService : IDisposable
             }
         }
 
-        _audioEndpoint.SetMuted(false);
-        _audioEndpoint.SetVolume(_settings.AnnouncementVolume);
+        _audioEndpoint.SetDefaultOutputMuted(false);
+        _audioEndpoint.SetDefaultOutputVolume(_settings.AnnouncementVolume);
         _log.Info($"Announcement: volume set to {_settings.AnnouncementVolume}%" + (_announcementRestore.PausedSession is not null ? ", playing media paused." : "."));
     }
 
@@ -734,8 +759,8 @@ internal sealed class MediaSessionService : IDisposable
 
         try
         {
-            _audioEndpoint.SetVolume(restore.Volume);
-            _audioEndpoint.SetMuted(restore.Muted);
+            _audioEndpoint.SetDefaultOutputVolume(restore.Volume);
+            _audioEndpoint.SetDefaultOutputMuted(restore.Muted);
             if (restore.PausedSession is not null)
             {
                 await restore.PausedSession.TryPlayAsync();

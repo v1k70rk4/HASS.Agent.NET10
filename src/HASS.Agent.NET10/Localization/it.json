@@ -4,6 +4,10 @@
     "name": "Italiano",
     "cultures": [
       "it"
+    ],
+    "todo": [
+      "Mp.VolumeDevice",
+      "Mp.VolumeDeviceHint"
     ]
   },
   "strings": {
@@ -182,6 +186,8 @@
     "Mp.Player": "Lettore multimediale",
     "Mp.PlayerHelp": "Quello che suona su questo PC, come lettore multimediale in Home Assistant: titolo, play / pausa, salto, posizione, volume, copertina.",
     "Mp.CoverArt": "Invia la copertina a Home Assistant",
+    "Mp.VolumeDevice": "Dispositivo del volume",
+    "Mp.VolumeDeviceHint": "L'uscita di cui il lettore multimediale imposta il volume e l'audio disattivato. Anche i sensori Volume e Audio disattivato e i comandi del volume la seguono. Un annuncio viene riprodotto sull'uscita predefinita di Windows, qualunque sia la scelta qui.",
     "Mp.Announcements": "Annunci",
     "Mp.AnnouncementsHelp": "Un'azione play_media inviata con announce (TTS, il suono di un campanello) deve essere sentita, anche su un PC con l'audio disattivato.",
     "Mp.AnnounceVolume": "Riattiva l'audio e imposta il volume per un annuncio, poi ripristinalo",

@@ -182,6 +182,8 @@
     "Mp.Player": "Médialejátszó",
     "Mp.PlayerHelp": "Ami ezen a gépen szól, médialejátszóként a Home Assistantban: cím, lejátszás / szünet, léptetés, tekerés, hangerő, borító.",
     "Mp.CoverArt": "A borítókép is menjen a Home Assistantnak",
+    "Mp.VolumeDevice": "Hangerő eszköze",
+    "Mp.VolumeDeviceHint": "Az a kimenet, amelynek a hangerejét és a némítását a médialejátszó állítja. A Hangerő és a Némítva szenzor és a hangerő-parancsok is ezt követik. A bemondás a Windows alapértelmezett kimenetén szól, bármi van itt kiválasztva.",
     "Mp.Announcements": "Bemondások",
     "Mp.AnnouncementsHelp": "Az announce jelzéssel küldött play_media (TTS, csengőhang) arra való, hogy hallatsszon, némított gépen is.",
     "Mp.AnnounceVolume": "Bemondáshoz némítás fel, hangerő be, utána vissza",

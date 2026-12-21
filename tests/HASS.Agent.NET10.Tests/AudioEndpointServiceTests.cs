@@ -8,8 +8,8 @@ namespace HASS.Agent.Companion.Tests;
 /// <summary>
 /// The audio devices of the PC the tests run on, read through NAudio as the app reads them. A PC
 /// without an output device (a build server) has nothing to read, and the tests are skipped there.
-/// Reading changes nothing. The one test that changes something, the mute for a moment, runs only
-/// when it is asked for: set HASS_AGENT_AUDIO_TESTS=1.
+/// Reading changes nothing. The tests that change something, the mute or a volume for a moment, run
+/// only when they are asked for: set HASS_AGENT_AUDIO_TESTS=1.
 /// </summary>
 public sealed class AudioEndpointServiceTests
 {
@@ -73,6 +73,163 @@ public sealed class AudioEndpointServiceTests
         finally
         {
             SynchronizationContext.SetSynchronizationContext(before);
+        }
+    }
+
+    private sealed record Output(string Id, string Name);
+
+    private static readonly Output[] TwoOfOneName =
+    [
+        new("{0.0.0.00000000}.{aaaa}", "Speakers (USB Audio)"),
+        new("{0.0.0.00000000}.{bbbb}", "Speakers (USB Audio)"),
+        new("{0.0.0.00000000}.{cccc}", "Headphones (Dock)"),
+    ];
+
+    private static Output? Picked(string id, string name, Output[] devices) =>
+        AudioEndpointService.Pick(new AudioDeviceChoice(id, name), devices, device => device.Id, device => device.Name);
+
+    [Fact]
+    public void The_chosen_device_is_the_one_with_its_id_also_among_devices_of_one_name()
+    {
+        // By the name alone it would be the first of the two.
+        Assert.Same(TwoOfOneName[1], Picked("{0.0.0.00000000}.{bbbb}", "Speakers (USB Audio)", TwoOfOneName));
+        // Windows spells an id in one case, a file edited by hand may not.
+        Assert.Same(TwoOfOneName[1], Picked("{0.0.0.00000000}.{BBBB}", "Speakers (USB Audio)", TwoOfOneName));
+    }
+
+    [Fact]
+    public void A_renamed_device_is_still_the_chosen_one()
+    {
+        // The id is asked first: the name in the settings is the old one, and another device has it now.
+        Assert.Same(TwoOfOneName[2], Picked("{0.0.0.00000000}.{cccc}", "Speakers (USB Audio)", TwoOfOneName));
+    }
+
+    [Fact]
+    public void A_device_whose_id_is_gone_is_found_by_its_name()
+    {
+        // A driver installed again gives the device a new id.
+        Assert.Same(TwoOfOneName[2], Picked("{0.0.0.00000000}.{old}", "headphones (dock)", TwoOfOneName));
+        // Settings written by hand, with the name only.
+        Assert.Same(TwoOfOneName[0], Picked(string.Empty, "Speakers (USB Audio)", TwoOfOneName));
+    }
+
+    [Fact]
+    public void A_chosen_device_that_is_not_among_them_is_none_of_them()
+    {
+        Assert.Null(Picked("{0.0.0.00000000}.{old}", "Headset (Bluetooth)", TwoOfOneName));
+        Assert.Null(Picked(string.Empty, "Headset (Bluetooth)", TwoOfOneName));
+        Assert.Null(Picked("{0.0.0.00000000}.{aaaa}", "Speakers (USB Audio)", []));
+    }
+
+    [Fact]
+    public void A_chosen_device_that_is_not_there_is_not_replaced_by_the_default()
+    {
+        Assert.SkipUnless(HasDefaultOutput(), "This PC has no audio output device.");
+
+        using var log = NewLog();
+        using var audio = new AudioEndpointService(log, () => new AudioDeviceChoice("{no-such-id}", "No such output " + Guid.NewGuid().ToString("N")));
+        Assert.False(audio.VolumeFollowsDefault);
+
+        var volume = audio.GetDefaultOutputVolume();
+        var muted = audio.GetDefaultOutputMuted();
+        try
+        {
+            // Nothing to read, and what is set goes nowhere: the default output keeps what it had.
+            // (An app that fell back to the default would change the PC's volume by one here.)
+            Assert.Equal(0, audio.GetVolume());
+            Assert.False(audio.GetMuted());
+            audio.SetVolume(volume >= 50 ? volume - 1 : volume + 1);
+            audio.SetMuted(!muted);
+            Assert.Equal(volume, audio.GetDefaultOutputVolume());
+            Assert.Equal(muted, audio.GetDefaultOutputMuted());
+        }
+        finally
+        {
+            if (audio.GetDefaultOutputVolume() != volume) audio.SetDefaultOutputVolume(volume);
+            if (audio.GetDefaultOutputMuted() != muted) audio.SetDefaultOutputMuted(muted);
+        }
+    }
+
+    [Fact]
+    public void No_choice_is_the_default_output()
+    {
+        Assert.SkipUnless(HasDefaultOutput(), "This PC has no audio output device.");
+
+        using var log = NewLog();
+        // An empty name is what the settings hold for the Windows default.
+        using var audio = new AudioEndpointService(log, () => new AudioDeviceChoice("{left-over-id}", " "));
+        Assert.True(audio.VolumeFollowsDefault);
+        Assert.Equal(audio.GetDefaultOutputVolume(), audio.GetVolume());
+        Assert.Equal(audio.GetDefaultOutputMuted(), audio.GetMuted());
+    }
+
+    [Fact]
+    public void The_volume_of_a_chosen_device_is_read_set_and_told_and_the_default_is_left_alone()
+    {
+        Assert.SkipUnless(HasDefaultOutput(), "This PC has no audio output device.");
+        var other = AnOutputThatIsNotTheDefault();
+        Assert.SkipUnless(other is not null, "This PC has one audio output device only.");
+        Assert.SkipUnless(
+            Environment.GetEnvironmentVariable("HASS_AGENT_AUDIO_TESTS") == "1",
+            "HASS_AGENT_AUDIO_TESTS is not set: this test changes the volume of an output device for a moment.");
+
+        using var log = NewLog();
+        using var enumerator = new MMDeviceEnumerator();
+        using var device = enumerator.GetDevice(other!.Id);
+        int Read() => Convert.ToInt32(Math.Round(device.AudioEndpointVolume.MasterVolumeLevelScalar * 100, 0));
+
+        var before = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(new NeverRunContext());
+        var volume = Read();
+        try
+        {
+            using var audio = new AudioEndpointService(log, () => new AudioDeviceChoice(other.Id, other.Name));
+            using var told = new ManualResetEventSlim();
+            audio.StateChanged += (_, _) => told.Set();
+
+            var defaultVolume = audio.GetDefaultOutputVolume();
+            Assert.Equal(volume, audio.GetVolume());
+
+            // A value neither device has now, so that it shows which of the two took it.
+            var target = new[] { volume + 7, volume - 7, volume + 13, volume - 13 }.First(value => value is >= 0 and <= 100 && value != defaultVolume);
+            audio.SetVolume(target);
+
+            Assert.True(told.Wait(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken), "No notification came from the chosen device.");
+            Assert.Equal(target, Read());
+            Assert.Equal(target, audio.GetVolume());
+            Assert.Equal(defaultVolume, audio.GetDefaultOutputVolume());
+        }
+        finally
+        {
+            device.AudioEndpointVolume.MasterVolumeLevelScalar = volume / 100f;
+            SynchronizationContext.SetSynchronizationContext(before);
+        }
+    }
+
+    private static Output? AnOutputThatIsNotTheDefault()
+    {
+        try
+        {
+            using var enumerator = new MMDeviceEnumerator();
+            using var defaultDevice = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+            var defaultId = defaultDevice.ID;
+            Output? other = null;
+            foreach (var device in enumerator.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active))
+            {
+                using (device)
+                {
+                    if (other is null && device.ID != defaultId)
+                    {
+                        other = new Output(device.ID, device.FriendlyName);
+                    }
+                }
+            }
+
+            return other;
+        }
+        catch
+        {
+            return null;
         }
     }
 
