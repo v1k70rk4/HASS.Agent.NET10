@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using HASS.Agent.Companion.Logging;
 using HASS.Agent.Companion.SystemStatus;
 
@@ -9,6 +10,21 @@ namespace HASS.Agent.Companion.Tests;
 /// </summary>
 public sealed class CameraActivityMonitorTests
 {
+    [Fact]
+    public void What_comes_after_a_step_that_failed_is_done_too()
+    {
+        var done = new List<string>();
+        var failures = new List<string>();
+        CameraActivityMonitor.RunEach(
+            ex => failures.Add(ex.Message),
+            () => throw new COMException("stop"),
+            () => throw new InvalidCastException("release"),
+            () => done.Add("shutdown"));
+
+        Assert.Equal(["stop", "release"], failures);
+        Assert.Equal(["shutdown"], done);
+    }
+
     [Fact]
     public void The_monitor_can_be_let_go_on_the_thread_of_a_window()
     {

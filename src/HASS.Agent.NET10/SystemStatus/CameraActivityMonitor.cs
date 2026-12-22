@@ -114,30 +114,47 @@ internal sealed class CameraActivityMonitor : IDisposable
 
         var stopping = Task.Run(() =>
         {
-            try
-            {
-                if (monitor is not null)
+            RunEach(
+                ex => _log.Warning($"The camera activity monitor did not stop cleanly: {ex.Message}"),
+                () => monitor?.Stop(),
+                () =>
                 {
-                    monitor.Stop();
-                    Marshal.ReleaseComObject(monitor);
-                }
-
-                if (mfStarted)
+                    if (monitor is not null)
+                    {
+                        Marshal.ReleaseComObject(monitor);
+                    }
+                },
+                () =>
                 {
-                    _ = MFShutdown();
-                }
-            }
-            catch (Exception ex) when (ex is COMException or InvalidCastException)
-            {
-                _log.Warning($"The camera activity monitor did not stop cleanly: {ex.Message}");
-            }
+                    if (mfStarted)
+                    {
+                        _ = MFShutdown();
+                    }
+                });
 
             // Windows may call it until the monitor has stopped.
             GC.KeepAlive(callback);
         });
         if (!stopping.Wait(StopTimeout))
         {
-            _log.Warning($"The camera activity monitor did not stop in {StopTimeout.TotalSeconds:0} s; going on without waiting for it.");
+            // Not written from here: the log may be what the stop hangs on.
+            _ = Task.Run(() => _log.Warning($"The camera activity monitor did not stop in {StopTimeout.TotalSeconds:0} s; going on without waiting for it."));
+        }
+    }
+
+    /// <summary>Runs every step, also after one that failed: a stop that throws must not keep the rest from being let go.</summary>
+    internal static void RunEach(Action<Exception> failed, params Action[] steps)
+    {
+        foreach (var step in steps)
+        {
+            try
+            {
+                step();
+            }
+            catch (Exception ex) when (ex is COMException or InvalidCastException)
+            {
+                failed(ex);
+            }
         }
     }
 
