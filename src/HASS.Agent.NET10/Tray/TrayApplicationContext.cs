@@ -174,6 +174,7 @@ internal sealed class TrayApplicationContext : ApplicationContext, INotification
         _uiInvoker.CreateControl();
         _ = _uiInvoker.Handle;
         SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+        SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
 
         _notificationImages = new NotificationImageCache(settings, log);
         _toasts = new ToastPresenter(log);
@@ -342,6 +343,7 @@ internal sealed class TrayApplicationContext : ApplicationContext, INotification
         if (disposing)
         {
             SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+            SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
             SystemCommandService.WebViewHandler = null;
             SystemCommandService.WebViewCloseHandler = null;
             _popups.Dispose();
@@ -581,6 +583,9 @@ internal sealed class TrayApplicationContext : ApplicationContext, INotification
             monitor == NotificationMonitors.Pointer ? Screen.FromPoint(Cursor.Position) : primary,
             _settings.EffectiveNotificationName);
 
+        // Its size changes only when it comes to a monitor of another scale. It and the windows
+        // above it need their places again then, once the change is through.
+        form.SizeChanged += (_, _) => QueueReposition();
         _actionNotifications.Add(form);
         form.FormClosed += (_, _) =>
         {
@@ -594,7 +599,19 @@ internal sealed class TrayApplicationContext : ApplicationContext, INotification
 
     // A monitor came, went or changed its size: the open notification windows take their places
     // again. Windows puts those of a monitor that is gone anywhere on another one.
-    private void OnDisplaySettingsChanged(object? sender, EventArgs e)
+    private void OnDisplaySettingsChanged(object? sender, EventArgs e) => QueueReposition();
+
+    // The taskbar took or gave room (Desktop): on a monitor that has just come back it appears a
+    // moment after the monitor.
+    private void OnUserPreferenceChanged(object? sender, UserPreferenceChangedEventArgs e)
+    {
+        if (e.Category == UserPreferenceCategory.Desktop)
+        {
+            QueueReposition();
+        }
+    }
+
+    private void QueueReposition()
     {
         try
         {
@@ -611,20 +628,8 @@ internal sealed class TrayApplicationContext : ApplicationContext, INotification
 
     private void RepositionActionNotifications()
     {
-        // A window that comes to a monitor of another scale changes its size there, and the ones
-        // above it need their places again.
-        if (!PlaceActionNotifications())
-        {
-            PlaceActionNotifications();
-        }
-    }
-
-    /// <summary>Puts every open window in its place. False when one changed its size on the way.</summary>
-    private bool PlaceActionNotifications()
-    {
         // The newest at the bottom.
         var forms = _actionNotifications.AsEnumerable().Reverse().ToList();
-        var sizes = forms.Select(form => form.Size).ToList();
         var places = NotificationMonitors.Arrange(
             forms.Select(form => (form.ScreenName, form.Size, form.RightEdge)).ToList(),
             Screen.AllScreens.Select(screen => (screen.DeviceName, screen.WorkingArea, screen.Primary)).ToList());
@@ -632,8 +637,6 @@ internal sealed class TrayApplicationContext : ApplicationContext, INotification
         {
             forms[index].Location = places[index];
         }
-
-        return forms.Select(form => form.Size).SequenceEqual(sizes);
     }
 
     private static Icon LoadTrayIcon()
