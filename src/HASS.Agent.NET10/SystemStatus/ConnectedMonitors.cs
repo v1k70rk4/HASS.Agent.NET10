@@ -22,51 +22,61 @@ internal static class ConnectedMonitors
     private const int GetSourceName = 1;
     private const int GetTargetName = 2;
     private const int Success = 0;
-    private const int BufferTooSmall = 122;
 
     /// <summary>The monitors there are now, by their screens' names. Empty when Windows does not tell.</summary>
-    public static IReadOnlyList<ConnectedMonitor> Read()
+    public static IReadOnlyList<ConnectedMonitor> Read() => Read(ReadOnce);
+
+    /// <summary>
+    /// The configuration can change between the questions of one reading (a monitor that is just
+    /// coming): asked again, a few times, until there is an answer to all of them. The last
+    /// answer counts, also when something is missing from it.
+    /// </summary>
+    internal static IReadOnlyList<ConnectedMonitor> Read(Func<IReadOnlyList<ConnectedMonitor>?> once)
     {
-        // The configuration can change between the question for its size and the one for itself.
+        IReadOnlyList<ConnectedMonitor>? monitors = null;
         for (var attempt = 0; attempt < 3; attempt++)
         {
-            if (GetDisplayConfigBufferSizes(ActivePathsOnly, out var pathCount, out var modeCount) != Success)
+            monitors = once() ?? monitors;
+            if (monitors is not null && monitors.All(monitor => monitor.Id.Length > 0 && monitor.Screen.Length > 0))
             {
-                return [];
+                break;
             }
-
-            var paths = new PathInfo[pathCount];
-            var modes = new ModeInfo[modeCount];
-            var result = QueryDisplayConfig(ActivePathsOnly, ref pathCount, paths, ref modeCount, modes, IntPtr.Zero);
-            if (result == BufferTooSmall)
-            {
-                continue;
-            }
-
-            if (result != Success)
-            {
-                return [];
-            }
-
-            var monitors = new List<ConnectedMonitor>();
-            foreach (var path in paths.Take((int)pathCount))
-            {
-                var source = new SourceName { Header = Header<SourceName>(GetSourceName, path.SourceAdapter, path.SourceId) };
-                var target = new TargetName { Header = Header<TargetName>(GetTargetName, path.TargetAdapter, path.TargetId) };
-                // One that Windows does not tell everything of is in the list all the same: whoever
-                // asks for the only monitor of a model must know that there is another.
-                var screen = DisplayConfigGetDeviceInfo(ref source) == Success ? source.Name ?? string.Empty : string.Empty;
-                var known = DisplayConfigGetDeviceInfo(ref target) == Success;
-                monitors.Add(new ConnectedMonitor(
-                    known ? target.DevicePath ?? string.Empty : string.Empty,
-                    known ? target.Name?.Trim() ?? string.Empty : string.Empty,
-                    screen));
-            }
-
-            return monitors.OrderBy(monitor => monitor.Screen.Length).ThenBy(monitor => monitor.Screen, StringComparer.OrdinalIgnoreCase).ToList();
         }
 
-        return [];
+        return monitors ?? [];
+    }
+
+    // Null: no answer, or one that no longer fits.
+    private static IReadOnlyList<ConnectedMonitor>? ReadOnce()
+    {
+        if (GetDisplayConfigBufferSizes(ActivePathsOnly, out var pathCount, out var modeCount) != Success)
+        {
+            return null;
+        }
+
+        var paths = new PathInfo[pathCount];
+        var modes = new ModeInfo[modeCount];
+        if (QueryDisplayConfig(ActivePathsOnly, ref pathCount, paths, ref modeCount, modes, IntPtr.Zero) != Success)
+        {
+            return null;
+        }
+
+        var monitors = new List<ConnectedMonitor>();
+        foreach (var path in paths.Take((int)pathCount))
+        {
+            var source = new SourceName { Header = Header<SourceName>(GetSourceName, path.SourceAdapter, path.SourceId) };
+            var target = new TargetName { Header = Header<TargetName>(GetTargetName, path.TargetAdapter, path.TargetId) };
+            // One that Windows does not tell everything of is in the list all the same: whoever
+            // asks for the only monitor of a model must know that there is another.
+            var screen = DisplayConfigGetDeviceInfo(ref source) == Success ? source.Name ?? string.Empty : string.Empty;
+            var known = DisplayConfigGetDeviceInfo(ref target) == Success;
+            monitors.Add(new ConnectedMonitor(
+                known ? target.DevicePath ?? string.Empty : string.Empty,
+                known ? target.Name?.Trim() ?? string.Empty : string.Empty,
+                screen));
+        }
+
+        return monitors.OrderBy(monitor => monitor.Screen.Length).ThenBy(monitor => monitor.Screen, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
     private static InfoHeader Header<T>(int type, Luid adapter, uint id) where T : struct =>

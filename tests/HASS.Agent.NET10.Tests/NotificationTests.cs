@@ -192,7 +192,7 @@ public class NotificationMonitorTests
     private static (string[] Labels, int Chosen, NotificationMonitorChoice? Saved) Rows(NotificationMonitorChoice? choice, params ConnectedMonitor[] monitors)
     {
         var (rows, chosen) = HASS.Agent.Companion.Tray.MainForm.NotificationMonitorRows(monitors, choice, "Primary", "Pointer", "(not connected)");
-        return (rows.Select(row => row.Label).ToArray(), chosen, rows[chosen].Choice);
+        return (rows.Select(row => row.Label).ToArray(), chosen, rows[chosen].Saved(picked: false));
     }
 
     [Fact]
@@ -220,6 +220,12 @@ public class NotificationMonitorTests
         Assert.Equal(3, chosen);
         Assert.Equal(Chosen(Lg), saved);
 
+        // Picked by the user, it is the monitor that is there.
+        var (rows, row) = HASS.Agent.Companion.Tray.MainForm.NotificationMonitorRows([Tv, moved], Chosen(Lg), "Primary", "Pointer", "(not connected)");
+        Assert.Equal(Chosen(moved), rows[row].Saved(picked: true));
+        // Every other row is the same either way.
+        Assert.All(rows.Where((_, index) => index != row), other => Assert.Equal(other.Saved(picked: false), other.Saved(picked: true)));
+
         // One that Windows did not tell everything of cannot be chosen.
         (labels, _, _) = Rows(null, Tv, Lg with { Id = string.Empty }, DellOne with { Screen = string.Empty });
         Assert.Equal(["Primary", "Pointer", "SAMSUNG (DISPLAY1)"], labels);
@@ -229,6 +235,29 @@ public class NotificationMonitorTests
         Assert.Equal(["Primary", "Pointer", "SAMSUNG (DISPLAY1)", "LG IPS FULLHD (not connected)"], labels);
         Assert.Equal(3, chosen);
         Assert.Equal(Chosen(Lg), saved);
+    }
+
+    [Fact]
+    public void Monitors_Windows_did_not_tell_everything_of_are_asked_for_again()
+    {
+        var incomplete = new[] { Tv, Lg with { Id = string.Empty, Name = string.Empty } };
+        IReadOnlyList<ConnectedMonitor> Answers(out int asked, params ConnectedMonitor[]?[] answers)
+        {
+            var count = 0;
+            var result = ConnectedMonitors.Read(() => answers[Math.Min(count++, answers.Length - 1)]);
+            asked = count;
+            return result;
+        }
+
+        // The LG was just coming: known at the second question, and no third one is asked.
+        Assert.Equal([Tv, Lg], Answers(out var asked, incomplete, [Tv, Lg]));
+        Assert.Equal(2, asked);
+        // It stays so: what there is, after a few questions.
+        Assert.Equal(incomplete, Answers(out asked, incomplete));
+        Assert.Equal(3, asked);
+        // No answer at the end does not take away the one before.
+        Assert.Equal(incomplete, Answers(out _, incomplete, null));
+        Assert.Empty(Answers(out _, [null]));
     }
 
     [Fact]

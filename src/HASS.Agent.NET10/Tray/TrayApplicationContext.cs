@@ -576,8 +576,7 @@ internal sealed class TrayApplicationContext : ApplicationContext, INotification
     private void ShowWindowNotification(NotificationPayload notification, string? imageFile)
     {
         var primary = Screen.PrimaryScreen ?? Screen.AllScreens[0];
-        // With one screen there is nothing to choose, and nothing to ask Windows.
-        var monitors = Screen.AllScreens.Length > 1 ? ConnectedMonitors.Read() : [];
+        var monitors = ConnectedMonitors.Read();
         var screen = NotificationMonitors.ScreenFor(
             notification.Data?.MonitorName,
             _settings.NotificationMonitor,

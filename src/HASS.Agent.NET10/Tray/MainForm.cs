@@ -1137,7 +1137,11 @@ internal sealed class MainForm : Form
         // single notification can ask for the window, and it is used when Windows shows none.
         y = AddField(card1, S("Cap.NotificationMonitor"), _notificationMonitor, y, inputWidth: 260) + 2;
         // A monitor connected since the window opened is in the list when it drops down.
-        _notificationMonitor.DropDown += (_, _) => FillNotificationMonitors((_notificationMonitor.SelectedItem as MonitorItem)?.Choice);
+        _notificationMonitor.DropDown += (_, _) => FillNotificationMonitors(ChosenMonitor());
+        // Also when the row that is selected already is picked. Looked at afterwards: the list
+        // tells of the pick before it has moved to the row.
+        _notificationMonitor.SelectionChangeCommitted += (_, _) =>
+            _notificationMonitor.BeginInvoke(() => _pickedMonitor = _notificationMonitor.SelectedItem as MonitorItem);
 
         // The tick box takes the place of the field's label.
         _customNotificationName.Text = S("Cap.CustomNotificationName");
@@ -1680,11 +1684,24 @@ internal sealed class MainForm : Form
         _volumeDevice.SelectedIndex = chosen is null ? 0 : _volumeDevice.Items.IndexOf(chosen);
     }
 
-    /// <summary>A row of the notification monitor list: what is saved when it is chosen, and how it is shown.</summary>
-    internal sealed record MonitorItem(NotificationMonitorChoice? Choice, string Label)
+    /// <summary>
+    /// A row of the notification monitor list: what is saved with it, and how it is shown. The
+    /// row of a chosen monitor that was found by its model keeps the choice as it was, and has
+    /// the monitor that is there as <paramref name="Connected"/>.
+    /// </summary>
+    internal sealed record MonitorItem(NotificationMonitorChoice? Choice, string Label, NotificationMonitorChoice? Connected = null)
     {
+        /// <summary>What to save: the monitor that is there once the user picks its row, also when it was selected already.</summary>
+        public NotificationMonitorChoice? Saved(bool picked) => picked ? Connected ?? Choice : Choice;
+
         public override string ToString() => Label;
     }
+
+    // The row the user picked in the list since it was filled.
+    private MonitorItem? _pickedMonitor;
+
+    private NotificationMonitorChoice? ChosenMonitor() =>
+        _notificationMonitor.SelectedItem is MonitorItem item ? item.Saved(picked: ReferenceEquals(item, _pickedMonitor)) : null;
 
     /// <summary>
     /// The rows of the notification monitor list: the primary monitor, the one with the pointer,
@@ -1719,7 +1736,7 @@ internal sealed class MainForm : Form
         // by its model: a save of something else in the window writes no new choice.
         if (NotificationMonitors.Find(choice, monitors) is { } found && listed.IndexOf(found) is >= 0 and var index)
         {
-            rows[2 + index] = new MonitorItem(choice, found.Label);
+            rows[2 + index] = new MonitorItem(choice, found.Label, rows[2 + index].Choice);
             return (rows, 2 + index);
         }
 
@@ -1731,6 +1748,7 @@ internal sealed class MainForm : Form
     {
         var (rows, chosen) = NotificationMonitorRows(
             ConnectedMonitors.Read(), choice, S("Cap.NotificationMonitorPrimary"), S("Cap.NotificationMonitorPointer"), S("Mp.VolumeDeviceAway"));
+        _pickedMonitor = null;
         _notificationMonitor.Items.Clear();
         foreach (var row in rows)
         {
@@ -4450,7 +4468,7 @@ internal sealed class MainForm : Form
 
         _settings.MqttNotificationsEnabled = _capNotify.Checked;
         _settings.NotificationStyle = NotificationStyleValues[Math.Max(0, _notificationStyle.SelectedIndex)];
-        _settings.NotificationMonitor = (_notificationMonitor.SelectedItem as MonitorItem)?.Choice;
+        _settings.NotificationMonitor = ChosenMonitor();
         _settings.CustomNotificationNameEnabled = _customNotificationName.Checked;
         _settings.CustomNotificationName = _notificationName.Text.Trim();
         _settings.MqttMediaPlayerEnabled = _capMedia.Checked;
