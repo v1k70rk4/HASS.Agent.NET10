@@ -132,7 +132,9 @@ internal sealed class ActionNotificationForm : Form
     /// <summary>Logical (96 DPI) pixels to the pixels of the screen the window is on.</summary>
     private int D(int value) => (int)Math.Round(value * DeviceDpi / 96.0);
 
-    private int ContentWidth => ClientSize.Width - D(SideMargin) * 2;
+    // From the design, not from ClientSize: while the window is being made on a monitor of another
+    // scale, that still answers with the width at the primary monitor's scale.
+    private int ContentWidth => D(LogicalWidth) - D(SideMargin) * 2;
 
     private int AddTitle(NotificationPayload notification, int y)
     {
@@ -142,7 +144,8 @@ internal sealed class ActionNotificationForm : Form
             Location = new Point(D(SideMargin), y),
             Size = new Size(ContentWidth, D(24)),
             Text = string.IsNullOrWhiteSpace(notification.Title) ? "Home Assistant" : notification.Title.Trim(),
-            Font = new Font(Font, FontStyle.Bold),
+            // Not made from Font: that one is scaled to the monitor already, and would be again.
+            Font = new Font("Segoe UI", 9F, FontStyle.Bold),
             ForeColor = PrimaryTextColor,
             BackColor = BackColor,
             AutoEllipsis = true,
@@ -278,7 +281,7 @@ internal sealed class ActionNotificationForm : Form
         foreach (var action in actions)
         {
             var button = CreateActionButton(action);
-            if (x > D(SideMargin) && x + button.Width > ClientSize.Width - D(SideMargin))
+            if (x > D(SideMargin) && x + button.Width > D(LogicalWidth) - D(SideMargin))
             {
                 x = D(SideMargin);
                 y += D(42);
