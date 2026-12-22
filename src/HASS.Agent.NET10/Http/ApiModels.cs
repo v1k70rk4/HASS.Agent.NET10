@@ -110,14 +110,19 @@ internal sealed class NotificationDataPayload
     public string? Style { get; init; }
 
     /// <summary>
-    /// "primary" or "pointer": overrides the monitor of the app's own window for this one. Any
-    /// kind of value, so that one that is no text (a monitor's number) costs the choice only,
-    /// not the notification.
+    /// "primary", "pointer", or a monitor by its name or number: overrides the monitor of the
+    /// app's own window for this one. Any kind of value is read, so that a wrong one costs the
+    /// choice only, not the notification.
     /// </summary>
     public JsonElement? Monitor { get; init; }
 
     [JsonIgnore]
-    public string? MonitorName => Monitor is { ValueKind: JsonValueKind.String } monitor ? monitor.GetString() : null;
+    public string? MonitorName => Monitor switch
+    {
+        { ValueKind: JsonValueKind.String } text => text.GetString(),
+        { ValueKind: JsonValueKind.Number } number => number.GetRawText(),
+        _ => null
+    };
 
     public List<NotificationActionPayload>? Actions { get; init; } = [];
 

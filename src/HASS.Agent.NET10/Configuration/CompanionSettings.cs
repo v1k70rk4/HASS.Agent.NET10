@@ -260,8 +260,11 @@ internal sealed class CompanionSettings
     /// <summary>How a notification is shown: <see cref="NotificationStyles"/>.</summary>
     public string NotificationStyle { get; set; } = NotificationStyles.Toast;
 
-    /// <summary>The monitor the app's own notification window opens on: <see cref="NotificationMonitors"/>.</summary>
-    public string NotificationMonitor { get; set; } = NotificationMonitors.Primary;
+    /// <summary>
+    /// The monitor the app's own notification window opens on: null for the primary one, else
+    /// the one with the mouse pointer or a chosen one (<see cref="NotificationMonitors"/>).
+    /// </summary>
+    public NotificationMonitorChoice? NotificationMonitor { get; set; }
 
     /// <summary>A name of the user's own above the app's Windows notifications instead of the app's.</summary>
     public bool CustomNotificationNameEnabled { get; set; }

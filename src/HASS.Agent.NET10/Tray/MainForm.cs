@@ -1119,7 +1119,6 @@ internal sealed class MainForm : Form
     }
 
     private static readonly string[] NotificationStyleValues = [NotificationStyles.Toast, NotificationStyles.Window];
-    private static readonly string[] NotificationMonitorValues = [NotificationMonitors.Primary, NotificationMonitors.Pointer];
 
     private Panel BuildCapabilitiesPage()
     {
@@ -1134,11 +1133,11 @@ internal sealed class MainForm : Form
         _notificationStyle.Items.Add(S("Cap.NotificationStyleToast"));
         _notificationStyle.Items.Add(S("Cap.NotificationStyleWindow"));
         y = AddField(card1, S("Cap.NotificationStyle"), _notificationStyle, y + 2, inputWidth: 260) + 2;
-        // Same order as NotificationMonitorValues. Open to change with the Windows style too: a
+        // Open to change with the Windows style too: a
         // single notification can ask for the window, and it is used when Windows shows none.
-        _notificationMonitor.Items.Add(S("Cap.NotificationMonitorPrimary"));
-        _notificationMonitor.Items.Add(S("Cap.NotificationMonitorPointer"));
         y = AddField(card1, S("Cap.NotificationMonitor"), _notificationMonitor, y, inputWidth: 260) + 2;
+        // A monitor connected since the window opened is in the list when it drops down.
+        _notificationMonitor.DropDown += (_, _) => FillNotificationMonitors((_notificationMonitor.SelectedItem as MonitorItem)?.Choice);
 
         // The tick box takes the place of the field's label.
         _customNotificationName.Text = S("Cap.CustomNotificationName");
@@ -1679,6 +1678,62 @@ internal sealed class MainForm : Form
         }
 
         _volumeDevice.SelectedIndex = chosen is null ? 0 : _volumeDevice.Items.IndexOf(chosen);
+    }
+
+    /// <summary>A row of the notification monitor list: what is saved when it is chosen, and how it is shown.</summary>
+    internal sealed record MonitorItem(NotificationMonitorChoice? Choice, string Label)
+    {
+        public override string ToString() => Label;
+    }
+
+    /// <summary>
+    /// The rows of the notification monitor list: the primary monitor, the one with the pointer,
+    /// and every connected one. A chosen monitor that is not connected gets a row that says so,
+    /// so that saving the window does not lose it.
+    /// </summary>
+    internal static (List<MonitorItem> Rows, int Chosen) NotificationMonitorRows(
+        IReadOnlyList<ConnectedMonitor> monitors, NotificationMonitorChoice? choice, string primaryText, string pointerText, string awayText)
+    {
+        var rows = new List<MonitorItem>
+        {
+            new(null, primaryText),
+            new(new NotificationMonitorChoice(NotificationMonitors.Pointer, string.Empty), pointerText),
+        };
+        rows.AddRange(monitors.Select(monitor => new MonitorItem(
+            new NotificationMonitorChoice(monitor.Id, monitor.Name.Length == 0 ? monitor.ShortScreen : monitor.Name),
+            monitor.Label)));
+
+        choice = NotificationMonitors.Normalize(choice);
+        if (choice is null)
+        {
+            return (rows, 0);
+        }
+
+        if (choice.Id == NotificationMonitors.Pointer)
+        {
+            return (rows, 1);
+        }
+
+        if (NotificationMonitors.Find(choice, monitors) is { } found)
+        {
+            return (rows, 2 + monitors.ToList().IndexOf(found));
+        }
+
+        rows.Add(new MonitorItem(choice, $"{(choice.Name.Length == 0 ? choice.Id : choice.Name)} {awayText}"));
+        return (rows, rows.Count - 1);
+    }
+
+    private void FillNotificationMonitors(NotificationMonitorChoice? choice)
+    {
+        var (rows, chosen) = NotificationMonitorRows(
+            ConnectedMonitors.Read(), choice, S("Cap.NotificationMonitorPrimary"), S("Cap.NotificationMonitorPointer"), S("Mp.VolumeDeviceAway"));
+        _notificationMonitor.Items.Clear();
+        foreach (var row in rows)
+        {
+            _notificationMonitor.Items.Add(row);
+        }
+
+        _notificationMonitor.SelectedIndex = chosen;
     }
 
     /// <summary>
@@ -3855,7 +3910,7 @@ internal sealed class MainForm : Form
 
         _capNotify.Checked = _settings.MqttNotificationsEnabled;
         _notificationStyle.SelectedIndex = Math.Max(0, Array.IndexOf(NotificationStyleValues, _settings.NotificationStyle));
-        _notificationMonitor.SelectedIndex = Math.Max(0, Array.IndexOf(NotificationMonitorValues, _settings.NotificationMonitor));
+        FillNotificationMonitors(_settings.NotificationMonitor);
         _customNotificationName.Checked = _settings.CustomNotificationNameEnabled;
         _notificationName.Text = _settings.CustomNotificationName;
         _notificationName.Enabled = _settings.CustomNotificationNameEnabled;
@@ -4391,7 +4446,7 @@ internal sealed class MainForm : Form
 
         _settings.MqttNotificationsEnabled = _capNotify.Checked;
         _settings.NotificationStyle = NotificationStyleValues[Math.Max(0, _notificationStyle.SelectedIndex)];
-        _settings.NotificationMonitor = NotificationMonitorValues[Math.Max(0, _notificationMonitor.SelectedIndex)];
+        _settings.NotificationMonitor = (_notificationMonitor.SelectedItem as MonitorItem)?.Choice;
         _settings.CustomNotificationNameEnabled = _customNotificationName.Checked;
         _settings.CustomNotificationName = _notificationName.Text.Trim();
         _settings.MqttMediaPlayerEnabled = _capMedia.Checked;

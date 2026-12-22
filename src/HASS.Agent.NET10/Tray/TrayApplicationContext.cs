@@ -11,6 +11,7 @@ using HASS.Agent.Companion.Localization;
 using HASS.Agent.Companion.Runtime;
 using HASS.Agent.Companion.SystemCommands;
 using HASS.Agent.Companion.SystemService;
+using HASS.Agent.Companion.SystemStatus;
 using Microsoft.Win32;
 
 namespace HASS.Agent.Companion.Tray;
@@ -574,13 +575,18 @@ internal sealed class TrayApplicationContext : ApplicationContext, INotification
 
     private void ShowWindowNotification(NotificationPayload notification, string? imageFile)
     {
-        var monitor = NotificationMonitors.Normalize(notification.Data?.MonitorName, _settings.NotificationMonitor);
         var primary = Screen.PrimaryScreen ?? Screen.AllScreens[0];
+        var screen = NotificationMonitors.ScreenFor(
+            notification.Data?.MonitorName,
+            _settings.NotificationMonitor,
+            ConnectedMonitors.Read,
+            primary.DeviceName,
+            () => Screen.FromPoint(Cursor.Position).DeviceName);
         var form = new ActionNotificationForm(
             notification,
             imageFile,
             RaiseNotificationAction,
-            monitor == NotificationMonitors.Pointer ? Screen.FromPoint(Cursor.Position) : primary,
+            Screen.AllScreens.FirstOrDefault(candidate => string.Equals(candidate.DeviceName, screen, StringComparison.OrdinalIgnoreCase)) ?? primary,
             _settings.EffectiveNotificationName);
 
         // Its size changes only when it comes to a monitor of another scale. It and the windows

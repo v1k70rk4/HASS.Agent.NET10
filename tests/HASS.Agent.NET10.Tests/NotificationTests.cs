@@ -1,6 +1,7 @@
 using System.Text.Json;
 using HASS.Agent.Companion.Configuration;
 using HASS.Agent.Companion.Http;
+using HASS.Agent.Companion.SystemStatus;
 
 namespace HASS.Agent.Companion.Tests;
 
@@ -127,16 +128,109 @@ public class NotificationMonitorTests
         (Left, new Rectangle(0, 0, 1920, 1040), true),
     ];
 
-    [Theory]
-    [InlineData("primary", "primary")]
-    [InlineData(" Pointer ", "pointer")]
-    [InlineData("DISPLAY2", "primary")]
-    [InlineData(null, "primary")]
-    public void The_monitor_is_one_of_the_two(string? value, string expected)
+    // A TV, a monitor, and two of one model.
+    private static readonly ConnectedMonitor Tv = new(@"\\?\DISPLAY#SAM0FEF#5&1&0&UID1#{e6f0}", "SAMSUNG", @"\\.\DISPLAY1");
+    private static readonly ConnectedMonitor Lg = new(@"\\?\DISPLAY#GSM5AB7#5&1&0&UID2#{e6f0}", "LG IPS FULLHD", @"\\.\DISPLAY2");
+    private static readonly ConnectedMonitor DellOne = new(@"\\?\DISPLAY#DELA0EC#5&1&0&UID3#{e6f0}", "DELL U2720Q", @"\\.\DISPLAY3");
+    private static readonly ConnectedMonitor DellTwo = new(@"\\?\DISPLAY#DELA0EC#5&1&0&UID4#{e6f0}", "DELL U2720Q", @"\\.\DISPLAY4");
+    private static readonly ConnectedMonitor[] Four = [Tv, Lg, DellOne, DellTwo];
+
+    private static NotificationMonitorChoice Chosen(ConnectedMonitor monitor) => new(monitor.Id, monitor.Name);
+
+    private static string ScreenFor(string? asked, NotificationMonitorChoice? setting, params ConnectedMonitor[] monitors) =>
+        NotificationMonitors.ScreenFor(asked, setting, () => monitors, primary: "primary screen", pointer: () => "pointer screen");
+
+    [Fact]
+    public void The_setting_decides_when_the_notification_names_no_monitor()
     {
-        Assert.Equal(expected, NotificationMonitors.Normalize(value));
-        // A notification with none of the two keeps to the setting.
-        Assert.Equal("pointer", NotificationMonitors.Normalize("DISPLAY2", fallback: NotificationMonitors.Pointer));
+        Assert.Equal("primary screen", ScreenFor(null, null, Four));
+        Assert.Equal("pointer screen", ScreenFor(null, new NotificationMonitorChoice("pointer", string.Empty), Four));
+        Assert.Equal(DellTwo.Screen, ScreenFor(null, Chosen(DellTwo), Four));
+        // Not connected: the primary one.
+        Assert.Equal("primary screen", ScreenFor(null, Chosen(Lg), Tv, DellOne));
+        Assert.Equal("primary screen", ScreenFor(null, Chosen(Lg)));
+    }
+
+    [Theory]
+    [InlineData("primary", "primary screen")]
+    [InlineData(" Pointer ", "pointer screen")]
+    [InlineData("lg ips fullhd", @"\\.\DISPLAY2")]
+    [InlineData("DISPLAY3", @"\\.\DISPLAY3")]
+    [InlineData(@"\\.\display4", @"\\.\DISPLAY4")]
+    [InlineData("DELL U2720Q (DISPLAY4)", @"\\.\DISPLAY4")]
+    [InlineData("2", @"\\.\DISPLAY2")]
+    // Two of the name: the first of them.
+    [InlineData("DELL U2720Q", @"\\.\DISPLAY3")]
+    // No monitor of that name: the setting, which is the TV here.
+    [InlineData("the one in the kitchen", @"\\.\DISPLAY1")]
+    [InlineData("7", @"\\.\DISPLAY1")]
+    [InlineData("", @"\\.\DISPLAY1")]
+    public void A_notification_can_name_its_monitor(string asked, string expected)
+    {
+        Assert.Equal(expected, ScreenFor(asked, Chosen(Tv), Four));
+    }
+
+    [Fact]
+    public void A_chosen_monitor_is_found_by_its_id_and_after_a_change_of_its_socket_by_its_model()
+    {
+        // Of two of one model it is the one with the id.
+        Assert.Same(DellTwo, NotificationMonitors.Find(Chosen(DellTwo), Four));
+
+        // The LG's cable is in another socket now: its id is new, and it is the only one of its model.
+        var moved = Lg with { Id = @"\\?\DISPLAY#GSM5AB7#5&1&0&UID9#{e6f0}", Screen = @"\\.\DISPLAY5" };
+        Assert.Same(moved, NotificationMonitors.Find(Chosen(Lg), [Tv, moved]));
+
+        // A third one of the two's model, gone: there is no telling which of the two it would be.
+        var third = new NotificationMonitorChoice(@"\\?\DISPLAY#DELA0EC#5&1&0&UID8#{e6f0}", "DELL U2720Q");
+        Assert.Null(NotificationMonitors.Find(third, Four));
+        // An id that says no model finds none by it.
+        Assert.Null(NotificationMonitors.Find(new NotificationMonitorChoice("something", "LG IPS FULLHD"), Four));
+    }
+
+    private static (string[] Labels, int Chosen, NotificationMonitorChoice? Saved) Rows(NotificationMonitorChoice? choice, params ConnectedMonitor[] monitors)
+    {
+        var (rows, chosen) = HASS.Agent.Companion.Tray.MainForm.NotificationMonitorRows(monitors, choice, "Primary", "Pointer", "(not connected)");
+        return (rows.Select(row => row.Label).ToArray(), chosen, rows[chosen].Choice);
+    }
+
+    [Fact]
+    public void The_window_lists_the_monitors_and_keeps_the_choice()
+    {
+        var panel = new ConnectedMonitor(@"\\?\DISPLAY#BOE0A1#4&1&0&UID5#{e6f0}", string.Empty, @"\\.\DISPLAY1");
+        var (labels, chosen, saved) = Rows(null, panel, DellOne, DellTwo);
+        Assert.Equal(["Primary", "Pointer", "DISPLAY1", "DELL U2720Q (DISPLAY3)", "DELL U2720Q (DISPLAY4)"], labels);
+        Assert.Equal(0, chosen);
+        Assert.Null(saved);
+
+        (_, chosen, saved) = Rows(new NotificationMonitorChoice("pointer", string.Empty), Four);
+        Assert.Equal(1, chosen);
+        Assert.Equal("pointer", saved?.Id);
+
+        (_, chosen, saved) = Rows(Chosen(DellTwo), Four);
+        Assert.Equal(5, chosen);
+        Assert.Equal(Chosen(DellTwo), saved);
+
+        // Not connected: it stays chosen, and the list says so.
+        (labels, chosen, saved) = Rows(Chosen(Lg), Tv);
+        Assert.Equal(["Primary", "Pointer", "SAMSUNG (DISPLAY1)", "LG IPS FULLHD (not connected)"], labels);
+        Assert.Equal(3, chosen);
+        Assert.Equal(Chosen(Lg), saved);
+    }
+
+    [Fact]
+    public void The_monitors_of_this_pc_are_the_screens_it_has()
+    {
+        // A session without a screen (a build server) has none to tell of.
+        var monitors = ConnectedMonitors.Read();
+        Assert.SkipUnless(monitors.Count > 0, "Windows tells of no monitor in this session.");
+
+        var screens = Screen.AllScreens.Select(screen => screen.DeviceName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        Assert.All(monitors, monitor =>
+        {
+            Assert.Contains(monitor.Screen, screens);
+            Assert.StartsWith(@"\\?\", monitor.Id);
+        });
+        Assert.Equal(monitors.Count, monitors.Select(monitor => monitor.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count());
     }
 
     [Fact]
@@ -166,8 +260,9 @@ public class NotificationMonitorTests
     [InlineData("""{"message":"x","data":{"monitor":"pointer"}}""", "pointer")]
     [InlineData("""{"message":"x","data":{"style":"window"}}""", null)]
     [InlineData("""{"message":"x","data":{"monitor":null}}""", null)]
-    // A number, as a monitor is often named: the notification must still be read.
-    [InlineData("""{"message":"x","data":{"monitor":2}}""", null)]
+    [InlineData("""{"message":"x","data":{"monitor":2}}""", "2")]
+    // Neither text nor number: the notification must still be read.
+    [InlineData("""{"message":"x","data":{"monitor":["LG"]}}""", null)]
     public void The_monitor_of_a_notification_is_read(string json, string? expected)
     {
         var notification = JsonSerializer.Deserialize<NotificationPayload>(json, new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
@@ -176,16 +271,26 @@ public class NotificationMonitorTests
     }
 
     [Fact]
-    public void The_setting_is_the_primary_monitor_unless_it_is_set()
+    public void The_setting_is_the_primary_monitor_unless_one_is_chosen()
     {
-        Assert.Equal("primary", new CompanionSettings().NotificationMonitor);
-        var edited = new CompanionSettings { NotificationMonitor = null! };
-        edited.Normalize();
-        Assert.Equal("primary", edited.NotificationMonitor);
-        var set = new CompanionSettings { NotificationMonitor = "Pointer" };
-        set.Normalize();
-        Assert.Equal("pointer", set.NotificationMonitor);
+        Assert.Null(new CompanionSettings().NotificationMonitor);
+        // Edits by hand: no id is no choice, and "primary" is what no choice means.
+        foreach (var none in new NotificationMonitorChoice[] { new(null!, "LG"), new(" ", "LG"), new("Primary", "LG") })
+        {
+            var edited = new CompanionSettings { NotificationMonitor = none };
+            edited.Normalize();
+            Assert.Null(edited.NotificationMonitor);
+        }
+
+        var pointer = new CompanionSettings { NotificationMonitor = new NotificationMonitorChoice(" Pointer ", null!) };
+        pointer.Normalize();
+        Assert.Equal(new NotificationMonitorChoice("pointer", string.Empty), pointer.NotificationMonitor);
+
+        var chosen = new CompanionSettings { NotificationMonitor = new NotificationMonitorChoice($" {Lg.Id} ", " LG IPS FULLHD ") };
+        chosen.Normalize();
+        Assert.Equal(Chosen(Lg), chosen.NotificationMonitor);
     }
+
 }
 
 public class NotificationPictureAddressTests

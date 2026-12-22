@@ -44,7 +44,7 @@ Besides `message` and `title`, the action takes these fields. In the Home Assist
 | `inputs` | Text fields, each with an `id` and a `title` (the hint shown in the empty field). Up to five. What was typed comes back with the pressed button, in `input`, by id. With no button of your own, a *Send* button is added, and its action is `reply`. |
 | `duration` | Seconds on screen, 1 to 60 (default 10). Windows knows two lengths for its own notifications: above 10 it uses the long one, about 25 seconds. |
 | `style` | `toast` or `window`: the [notification style](#notification-style) for this one notification, whatever the setting says. |
-| `monitor` | `primary` or `pointer`: the [monitor](#the-monitor-of-the-own-window) the app's own window opens on, for this one notification (10.14.2+). It goes inside the `data` object of the action. |
+| `monitor` | `primary`, `pointer` or a monitor of the PC: the [monitor](#the-monitor-of-the-own-window) the app's own window opens on, for this one notification (10.14.2+). It goes inside the `data` object of the action. |
 
 ```yaml
 action: hass_agent.send_notification
@@ -94,6 +94,7 @@ On a PC with several monitors, **Own window opens on**, below the style, decides
 
 - **Primary monitor** (the default): the primary monitor of Windows, as before.
 - **Monitor with the mouse pointer**: the monitor the mouse pointer is on when the notification comes. The window stays there while it is open.
+- **One of the PC's monitors**, by its name and its screen, such as *LG IPS FULLHD (DISPLAY2)*. While it is not connected, the window opens on the primary one; the monitor stays chosen, and the list shows it as *not connected*. A monitor that is connected to another socket is found again by its model, when it is the only one of that model.
 
 A single notification can choose with `monitor`, inside the `data` object of the action:
 
@@ -108,6 +109,8 @@ data:
   data:
     monitor: pointer
 ```
+
+Besides `pointer` and `primary`, `monitor` takes a monitor's own name (`LG IPS FULLHD`), its screen (`DISPLAY2`, as the *Active displays* sensor has it) or just the number of that (`2`). Windows can give the screens other numbers when a monitor comes or goes, so the name is the safer one. When no monitor is called so, the setting decides.
 
 Where a Windows notification appears is up to Windows; this setting does not change it.
 

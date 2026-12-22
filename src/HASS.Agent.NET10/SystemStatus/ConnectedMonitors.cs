@@ -1,0 +1,136 @@
+using System.Runtime.InteropServices;
+
+namespace HASS.Agent.Companion.SystemStatus;
+
+/// <summary>A monitor that is connected and switched on.</summary>
+/// <param name="Id">Windows' own id of it (its device path): the model, and where it is connected.</param>
+/// <param name="Name">What the monitor calls itself; empty for the panel of a laptop.</param>
+/// <param name="Screen">The Windows name of the screen it shows, such as \\.\DISPLAY2.</param>
+internal sealed record ConnectedMonitor(string Id, string Name, string Screen)
+{
+    /// <summary>The screen's name as people write it: DISPLAY2.</summary>
+    public string ShortScreen => Screen.StartsWith(@"\\.\", StringComparison.Ordinal) ? Screen[4..] : Screen;
+
+    /// <summary>With the screen's name in it, so that five monitors of one model are told apart.</summary>
+    public string Label => Name.Length == 0 ? ShortScreen : $"{Name} ({ShortScreen})";
+}
+
+/// <summary>The monitors of this PC, from Windows' display configuration.</summary>
+internal static class ConnectedMonitors
+{
+    private const uint ActivePathsOnly = 2;
+    private const int GetSourceName = 1;
+    private const int GetTargetName = 2;
+    private const int Success = 0;
+    private const int BufferTooSmall = 122;
+
+    /// <summary>The monitors there are now, by their screens' names. Empty when Windows does not tell.</summary>
+    public static IReadOnlyList<ConnectedMonitor> Read()
+    {
+        // The configuration can change between the question for its size and the one for itself.
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            if (GetDisplayConfigBufferSizes(ActivePathsOnly, out var pathCount, out var modeCount) != Success)
+            {
+                return [];
+            }
+
+            var paths = new PathInfo[pathCount];
+            var modes = new ModeInfo[modeCount];
+            var result = QueryDisplayConfig(ActivePathsOnly, ref pathCount, paths, ref modeCount, modes, IntPtr.Zero);
+            if (result == BufferTooSmall)
+            {
+                continue;
+            }
+
+            if (result != Success)
+            {
+                return [];
+            }
+
+            var monitors = new List<ConnectedMonitor>();
+            foreach (var path in paths.Take((int)pathCount))
+            {
+                var source = new SourceName { Header = Header<SourceName>(GetSourceName, path.SourceAdapter, path.SourceId) };
+                var target = new TargetName { Header = Header<TargetName>(GetTargetName, path.TargetAdapter, path.TargetId) };
+                if (DisplayConfigGetDeviceInfo(ref source) == Success
+                    && DisplayConfigGetDeviceInfo(ref target) == Success
+                    && !string.IsNullOrEmpty(source.Name))
+                {
+                    monitors.Add(new ConnectedMonitor(target.DevicePath ?? string.Empty, target.Name?.Trim() ?? string.Empty, source.Name));
+                }
+            }
+
+            return monitors.OrderBy(monitor => monitor.Screen.Length).ThenBy(monitor => monitor.Screen, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
+        return [];
+    }
+
+    private static InfoHeader Header<T>(int type, Luid adapter, uint id) where T : struct =>
+        new() { Type = type, Size = Marshal.SizeOf<T>(), Adapter = adapter, Id = id };
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern int GetDisplayConfigBufferSizes(uint flags, out uint pathCount, out uint modeCount);
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern int QueryDisplayConfig(uint flags, ref uint pathCount, [Out] PathInfo[] paths, ref uint modeCount, [Out] ModeInfo[] modes, IntPtr topology);
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern int DisplayConfigGetDeviceInfo(ref SourceName info);
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern int DisplayConfigGetDeviceInfo(ref TargetName info);
+
+    // wingdi.h. What is not read keeps its room only.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Luid
+    {
+        public uint Low;
+        public int High;
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 72)]
+    private struct PathInfo
+    {
+        [FieldOffset(0)] public Luid SourceAdapter;
+        [FieldOffset(8)] public uint SourceId;
+        [FieldOffset(20)] public Luid TargetAdapter;
+        [FieldOffset(28)] public uint TargetId;
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 64)]
+    private struct ModeInfo
+    {
+        [FieldOffset(0)] public uint Type;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct InfoHeader
+    {
+        public int Type;
+        public int Size;
+        public Luid Adapter;
+        public uint Id;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct SourceName
+    {
+        public InfoHeader Header;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Name;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct TargetName
+    {
+        public InfoHeader Header;
+        public uint Flags;
+        public uint OutputTechnology;
+        public ushort ManufacturerId;
+        public ushort ProductId;
+        public uint ConnectorInstance;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)] public string Name;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DevicePath;
+    }
+}
