@@ -98,6 +98,7 @@ internal sealed class MainForm : Form
 
     private readonly CheckBox _capNotify = new();
     private readonly ComboBox _notificationStyle = new() { DropDownStyle = ComboBoxStyle.DropDownList };
+    private readonly ComboBox _notificationMonitor = new() { DropDownStyle = ComboBoxStyle.DropDownList };
     private readonly CheckBox _customNotificationName = new();
     private readonly TextBox _notificationName = new();
     private readonly TextBox _webViewUrl = new();
@@ -1125,13 +1126,22 @@ internal sealed class MainForm : Form
 
         AddPageTitle(page, S("Cap.Title"));
 
-        var card1 = MakeCard(page, 28, 56, 600, 340, S("Cap.Functions"));
+        var card1 = MakeCard(page, 28, 56, 600, 376, S("Cap.Functions"));
         var y = 44;
         y = AddCheck(card1, _capNotify, S("Cap.Notifications"), y);
         // Same order as NotificationStyleValues.
         _notificationStyle.Items.Add(S("Cap.NotificationStyleToast"));
         _notificationStyle.Items.Add(S("Cap.NotificationStyleWindow"));
         y = AddField(card1, S("Cap.NotificationStyle"), _notificationStyle, y + 2, inputWidth: 260) + 2;
+        // Open to change with the Windows style too: a
+        // single notification can ask for the window, and it is used when Windows shows none.
+        y = AddField(card1, S("Cap.NotificationMonitor"), _notificationMonitor, y, inputWidth: 260) + 2;
+        // A monitor connected since the window opened is in the list when it drops down.
+        _notificationMonitor.DropDown += (_, _) => FillNotificationMonitors(ChosenMonitor());
+        // Also when the row that is selected already is picked. Looked at afterwards: the list
+        // tells of the pick before it has moved to the row.
+        _notificationMonitor.SelectionChangeCommitted += (_, _) =>
+            _notificationMonitor.BeginInvoke(() => _pickedMonitor = _notificationMonitor.SelectedItem as MonitorItem);
 
         // The tick box takes the place of the field's label.
         _customNotificationName.Text = S("Cap.CustomNotificationName");
@@ -1182,7 +1192,7 @@ internal sealed class MainForm : Form
             Text = S("Cap.Seconds"), Location = Pt(296, y - 30), AutoSize = true, ForeColor = TextMuted
         });
 
-        var cmdY = 408;
+        var cmdY = 444;
         var card2 = MakeCard(page, 28, cmdY, 600, 50 + SystemCommandCatalog.Commands.Count * 30 + 16, S("Cap.Commands"));
         y = 44;
         card2.Controls.Add(new Label { Text = S("Cap.ColTray"), Font = new Font("Segoe UI", 8.5F, FontStyle.Bold), ForeColor = TextMuted, Location = Pt(320, y), AutoSize = true });
@@ -1672,6 +1682,80 @@ internal sealed class MainForm : Form
         }
 
         _volumeDevice.SelectedIndex = chosen is null ? 0 : _volumeDevice.Items.IndexOf(chosen);
+    }
+
+    /// <summary>
+    /// A row of the notification monitor list: what is saved with it, and how it is shown. The
+    /// row of a chosen monitor that was found by its model keeps the choice as it was, and has
+    /// the monitor that is there as <paramref name="Connected"/>.
+    /// </summary>
+    internal sealed record MonitorItem(NotificationMonitorChoice? Choice, string Label, NotificationMonitorChoice? Connected = null)
+    {
+        /// <summary>What to save: the monitor that is there once the user picks its row, also when it was selected already.</summary>
+        public NotificationMonitorChoice? Saved(bool picked) => picked ? Connected ?? Choice : Choice;
+
+        public override string ToString() => Label;
+    }
+
+    // The row the user picked in the list since it was filled.
+    private MonitorItem? _pickedMonitor;
+
+    private NotificationMonitorChoice? ChosenMonitor() =>
+        _notificationMonitor.SelectedItem is MonitorItem item ? item.Saved(picked: ReferenceEquals(item, _pickedMonitor)) : null;
+
+    /// <summary>
+    /// The rows of the notification monitor list: the primary monitor, the one with the pointer,
+    /// and every connected one. A chosen monitor that is not connected gets a row that says so,
+    /// so that saving the window does not lose it.
+    /// </summary>
+    internal static (List<MonitorItem> Rows, int Chosen) NotificationMonitorRows(
+        IReadOnlyList<ConnectedMonitor> monitors, NotificationMonitorChoice? choice, string primaryText, string pointerText, string awayText)
+    {
+        var rows = new List<MonitorItem>
+        {
+            new(null, primaryText),
+            new(new NotificationMonitorChoice(NotificationMonitors.Pointer, string.Empty), pointerText),
+        };
+        var listed = monitors.Where(monitor => monitor.Id.Length > 0 && monitor.Screen.Length > 0).ToList();
+        rows.AddRange(listed.Select(monitor => new MonitorItem(
+            new NotificationMonitorChoice(monitor.Id, monitor.Name.Length == 0 ? monitor.ShortScreen : monitor.Name),
+            monitor.Label)));
+
+        choice = NotificationMonitors.Normalize(choice);
+        if (choice is null)
+        {
+            return (rows, 0);
+        }
+
+        if (choice.Id == NotificationMonitors.Pointer)
+        {
+            return (rows, 1);
+        }
+
+        // The chosen row keeps the choice as the settings have it, also when the monitor was found
+        // by its model: a save of something else in the window writes no new choice.
+        if (NotificationMonitors.Find(choice, monitors) is { } found && listed.IndexOf(found) is >= 0 and var index)
+        {
+            rows[2 + index] = new MonitorItem(choice, found.Label, rows[2 + index].Choice);
+            return (rows, 2 + index);
+        }
+
+        rows.Add(new MonitorItem(choice, $"{(choice.Name.Length == 0 ? choice.Id : choice.Name)} {awayText}"));
+        return (rows, rows.Count - 1);
+    }
+
+    private void FillNotificationMonitors(NotificationMonitorChoice? choice)
+    {
+        var (rows, chosen) = NotificationMonitorRows(
+            ConnectedMonitors.Read(), choice, S("Cap.NotificationMonitorPrimary"), S("Cap.NotificationMonitorPointer"), S("Mp.VolumeDeviceAway"));
+        _pickedMonitor = null;
+        _notificationMonitor.Items.Clear();
+        foreach (var row in rows)
+        {
+            _notificationMonitor.Items.Add(row);
+        }
+
+        _notificationMonitor.SelectedIndex = chosen;
     }
 
     /// <summary>
@@ -3848,6 +3932,7 @@ internal sealed class MainForm : Form
 
         _capNotify.Checked = _settings.MqttNotificationsEnabled;
         _notificationStyle.SelectedIndex = Math.Max(0, Array.IndexOf(NotificationStyleValues, _settings.NotificationStyle));
+        FillNotificationMonitors(_settings.NotificationMonitor);
         _customNotificationName.Checked = _settings.CustomNotificationNameEnabled;
         _notificationName.Text = _settings.CustomNotificationName;
         _notificationName.Enabled = _settings.CustomNotificationNameEnabled;
@@ -4383,6 +4468,7 @@ internal sealed class MainForm : Form
 
         _settings.MqttNotificationsEnabled = _capNotify.Checked;
         _settings.NotificationStyle = NotificationStyleValues[Math.Max(0, _notificationStyle.SelectedIndex)];
+        _settings.NotificationMonitor = ChosenMonitor();
         _settings.CustomNotificationNameEnabled = _customNotificationName.Checked;
         _settings.CustomNotificationName = _notificationName.Text.Trim();
         _settings.MqttMediaPlayerEnabled = _capMedia.Checked;

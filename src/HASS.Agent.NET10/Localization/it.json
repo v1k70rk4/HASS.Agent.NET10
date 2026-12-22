@@ -8,7 +8,10 @@
     "todo": [
       "Mp.VolumeDevice",
       "Mp.VolumeDeviceHint",
-      "Mp.VolumeDeviceAway"
+      "Mp.VolumeDeviceAway",
+      "Cap.NotificationMonitor",
+      "Cap.NotificationMonitorPrimary",
+      "Cap.NotificationMonitorPointer"
     ]
   },
   "strings": {
@@ -179,6 +182,9 @@
     "Cap.NotificationStyle": "Stile notifiche",
     "Cap.NotificationStyleToast": "Notifica di Windows",
     "Cap.NotificationStyleWindow": "Finestra propria (sempre visibile)",
+    "Cap.NotificationMonitor": "Finestra propria su",
+    "Cap.NotificationMonitorPrimary": "Monitor principale",
+    "Cap.NotificationMonitorPointer": "Monitor con il puntatore del mouse",
     "Cap.CustomNotificationName": "Nome personalizzato",
     "Cap.CustomNotificationNameHint": "Il nome sopra le notifiche Windows di questo PC e il\ntitolo della sua finestra, invece di \"HASS.Agent .NET10\".\nComodo con più PC.\n\nSalvando un nome diverso si cancellano le notifiche\ndell'app dal centro notifiche: Windows rilegge il nome\nsolo quando non ce ne sono più.",
     "Cap.MediaPlayer": "Lettore multimediale (app)",

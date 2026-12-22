@@ -11,6 +11,8 @@ using HASS.Agent.Companion.Localization;
 using HASS.Agent.Companion.Runtime;
 using HASS.Agent.Companion.SystemCommands;
 using HASS.Agent.Companion.SystemService;
+using HASS.Agent.Companion.SystemStatus;
+using Microsoft.Win32;
 
 namespace HASS.Agent.Companion.Tray;
 
@@ -172,6 +174,8 @@ internal sealed class TrayApplicationContext : ApplicationContext, INotification
         _popups = new PopupWindows(log);
         _uiInvoker.CreateControl();
         _ = _uiInvoker.Handle;
+        SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+        SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
 
         _notificationImages = new NotificationImageCache(settings, log);
         _toasts = new ToastPresenter(log);
@@ -339,6 +343,8 @@ internal sealed class TrayApplicationContext : ApplicationContext, INotification
     {
         if (disposing)
         {
+            SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+            SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
             SystemCommandService.WebViewHandler = null;
             SystemCommandService.WebViewCloseHandler = null;
             _popups.Dispose();
@@ -569,8 +575,25 @@ internal sealed class TrayApplicationContext : ApplicationContext, INotification
 
     private void ShowWindowNotification(NotificationPayload notification, string? imageFile)
     {
-        var form = new ActionNotificationForm(notification, imageFile, RaiseNotificationAction, _settings.EffectiveNotificationName);
+        var primary = Screen.PrimaryScreen ?? Screen.AllScreens[0];
+        var monitors = ConnectedMonitors.Read();
+        var screen = NotificationMonitors.ScreenFor(
+            notification.Data?.MonitorName,
+            _settings.NotificationMonitor,
+            monitors,
+            primary.DeviceName,
+            () => Screen.FromPoint(Cursor.Position).DeviceName);
+        var form = new ActionNotificationForm(
+            notification,
+            imageFile,
+            RaiseNotificationAction,
+            Screen.AllScreens.FirstOrDefault(candidate => string.Equals(candidate.DeviceName, screen, StringComparison.OrdinalIgnoreCase)) ?? primary,
+            _settings.EffectiveNotificationName,
+            monitors.FirstOrDefault(monitor => monitor.Id.Length > 0 && string.Equals(monitor.Screen, screen, StringComparison.OrdinalIgnoreCase))?.Id);
 
+        // Its size changes only when it comes to a monitor of another scale. It and the windows
+        // above it need their places again then, once the change is through.
+        form.SizeChanged += (_, _) => QueueReposition();
         _actionNotifications.Add(form);
         form.FormClosed += (_, _) =>
         {
@@ -582,13 +605,46 @@ internal sealed class TrayApplicationContext : ApplicationContext, INotification
         form.Show();
     }
 
+    // A monitor came, went or changed its size: the open notification windows take their places
+    // again. Windows puts those of a monitor that is gone anywhere on another one.
+    private void OnDisplaySettingsChanged(object? sender, EventArgs e) => QueueReposition();
+
+    // The taskbar took or gave room (Desktop): on a monitor that has just come back it appears a
+    // moment after the monitor.
+    private void OnUserPreferenceChanged(object? sender, UserPreferenceChangedEventArgs e)
+    {
+        if (e.Category == UserPreferenceCategory.Desktop)
+        {
+            QueueReposition();
+        }
+    }
+
+    private void QueueReposition()
+    {
+        try
+        {
+            if (!_uiInvoker.IsDisposed)
+            {
+                _uiInvoker.BeginInvoke(RepositionActionNotifications);
+            }
+        }
+        catch (InvalidOperationException)
+        {
+            // The app is leaving.
+        }
+    }
+
     private void RepositionActionNotifications()
     {
-        var bottomOffset = 16;
-        foreach (var form in _actionNotifications.AsEnumerable().Reverse())
+        // The newest at the bottom.
+        var forms = _actionNotifications.AsEnumerable().Reverse().ToList();
+        var monitors = forms.Any(form => form.MonitorId is not null) ? ConnectedMonitors.Read() : [];
+        var places = NotificationMonitors.Arrange(
+            forms.Select(form => (NotificationMonitors.ScreenNow(form.MonitorId, form.ScreenName, monitors), form.Size, form.RightEdge)).ToList(),
+            Screen.AllScreens.Select(screen => (screen.DeviceName, screen.WorkingArea, screen.Primary)).ToList());
+        for (var index = 0; index < forms.Count; index++)
         {
-            form.PositionFromBottom(bottomOffset);
-            bottomOffset += form.Height + 12;
+            forms[index].Location = places[index];
         }
     }
 

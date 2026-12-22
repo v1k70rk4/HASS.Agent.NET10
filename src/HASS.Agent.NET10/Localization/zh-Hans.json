@@ -8,7 +8,10 @@
     "todo": [
       "Mp.VolumeDevice",
       "Mp.VolumeDeviceHint",
-      "Mp.VolumeDeviceAway"
+      "Mp.VolumeDeviceAway",
+      "Cap.NotificationMonitor",
+      "Cap.NotificationMonitorPrimary",
+      "Cap.NotificationMonitorPointer"
     ]
   },
   "strings": {
@@ -179,6 +182,9 @@
     "Cap.NotificationStyle": "通知渠道",
     "Cap.NotificationStyleToast": "Windows原生通知",
     "Cap.NotificationStyleWindow": "独立窗口通知",
+    "Cap.NotificationMonitor": "自有窗口显示在",
+    "Cap.NotificationMonitorPrimary": "主显示器",
+    "Cap.NotificationMonitorPointer": "鼠标指针所在的显示器",
     "Cap.CustomNotificationName": "自定义通知标题",
     "Cap.CustomNotificationNameHint": "自定义的名称会取代标题上的应用程序名称 \"HASS.Agent.NET10\"\n显示在Windows原生通知和独立窗口通知上。\n当有多台PC时，此功能可更方便区分各个设备\n\n注意：因为只有当此应用的现有通知被全部清空时，Windows才会读取应用名称，\n故一旦保存修改，会在通知中心清空此应用现有的所有通知，以达成即时修改的目的。",
     "Cap.MediaPlayer": "媒体播放控制(托盘应用)",
