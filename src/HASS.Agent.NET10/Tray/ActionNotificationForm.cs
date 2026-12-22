@@ -105,6 +105,28 @@ internal sealed class ActionNotificationForm : Form
     /// </summary>
     public string ScreenName { get; }
 
+    /// <summary>
+    /// The window came to a monitor of another scale (its own was unplugged): everything in it
+    /// takes that monitor's scale. The fonts follow by themselves.
+    /// </summary>
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        var height = ClientSize.Height;
+        var bounds = Controls.Cast<Control>().Select(control => control.Bounds).ToList();
+        base.OnDpiChanged(e);
+
+        var factor = (double)e.DeviceDpiNew / e.DeviceDpiOld;
+        int Scaled(int value) => (int)Math.Round(value * factor);
+        for (var index = 0; index < bounds.Count; index++)
+        {
+            var was = bounds[index];
+            Controls[index].Bounds = new Rectangle(Scaled(was.X), Scaled(was.Y), Scaled(was.Width), Scaled(was.Height));
+        }
+
+        ClientSize = new Size((int)Math.Round(LogicalWidth * e.DeviceDpiNew / 96.0), Scaled(height));
+        Invalidate();
+    }
+
     /// <summary>The window's distance from the right edge of its monitor.</summary>
     public int RightEdge => D(16);
 
