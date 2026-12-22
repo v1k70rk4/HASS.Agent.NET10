@@ -576,10 +576,12 @@ internal sealed class TrayApplicationContext : ApplicationContext, INotification
     private void ShowWindowNotification(NotificationPayload notification, string? imageFile)
     {
         var primary = Screen.PrimaryScreen ?? Screen.AllScreens[0];
+        // With one screen there is nothing to choose, and nothing to ask Windows.
+        var monitors = Screen.AllScreens.Length > 1 ? ConnectedMonitors.Read() : [];
         var screen = NotificationMonitors.ScreenFor(
             notification.Data?.MonitorName,
             _settings.NotificationMonitor,
-            ConnectedMonitors.Read,
+            monitors,
             primary.DeviceName,
             () => Screen.FromPoint(Cursor.Position).DeviceName);
         var form = new ActionNotificationForm(
@@ -587,7 +589,8 @@ internal sealed class TrayApplicationContext : ApplicationContext, INotification
             imageFile,
             RaiseNotificationAction,
             Screen.AllScreens.FirstOrDefault(candidate => string.Equals(candidate.DeviceName, screen, StringComparison.OrdinalIgnoreCase)) ?? primary,
-            _settings.EffectiveNotificationName);
+            _settings.EffectiveNotificationName,
+            monitors.FirstOrDefault(monitor => monitor.Id.Length > 0 && string.Equals(monitor.Screen, screen, StringComparison.OrdinalIgnoreCase))?.Id);
 
         // Its size changes only when it comes to a monitor of another scale. It and the windows
         // above it need their places again then, once the change is through.
@@ -636,8 +639,9 @@ internal sealed class TrayApplicationContext : ApplicationContext, INotification
     {
         // The newest at the bottom.
         var forms = _actionNotifications.AsEnumerable().Reverse().ToList();
+        var monitors = forms.Any(form => form.MonitorId is not null) ? ConnectedMonitors.Read() : [];
         var places = NotificationMonitors.Arrange(
-            forms.Select(form => (form.ScreenName, form.Size, form.RightEdge)).ToList(),
+            forms.Select(form => (NotificationMonitors.ScreenNow(form.MonitorId, form.ScreenName, monitors), form.Size, form.RightEdge)).ToList(),
             Screen.AllScreens.Select(screen => (screen.DeviceName, screen.WorkingArea, screen.Primary)).ToList());
         for (var index = 0; index < forms.Count; index++)
         {

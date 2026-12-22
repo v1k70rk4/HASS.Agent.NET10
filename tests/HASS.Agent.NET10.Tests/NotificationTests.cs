@@ -138,7 +138,7 @@ public class NotificationMonitorTests
     private static NotificationMonitorChoice Chosen(ConnectedMonitor monitor) => new(monitor.Id, monitor.Name);
 
     private static string ScreenFor(string? asked, NotificationMonitorChoice? setting, params ConnectedMonitor[] monitors) =>
-        NotificationMonitors.ScreenFor(asked, setting, () => monitors, primary: "primary screen", pointer: () => "pointer screen");
+        NotificationMonitors.ScreenFor(asked, setting, monitors, primary: "primary screen", pointer: () => "pointer screen");
 
     [Fact]
     public void The_setting_decides_when_the_notification_names_no_monitor()
@@ -183,6 +183,8 @@ public class NotificationMonitorTests
         // A third one of the two's model, gone: there is no telling which of the two it would be.
         var third = new NotificationMonitorChoice(@"\\?\DISPLAY#DELA0EC#5&1&0&UID8#{e6f0}", "DELL U2720Q");
         Assert.Null(NotificationMonitors.Find(third, Four));
+        // A monitor Windows tells nothing of may be another LG: the moved one is not taken for it.
+        Assert.Null(NotificationMonitors.Find(Chosen(Lg), [Tv, moved, new ConnectedMonitor(string.Empty, string.Empty, string.Empty)]));
         // An id that says no model finds none by it.
         Assert.Null(NotificationMonitors.Find(new NotificationMonitorChoice("something", "LG IPS FULLHD"), Four));
     }
@@ -209,6 +211,18 @@ public class NotificationMonitorTests
         (_, chosen, saved) = Rows(Chosen(DellTwo), Four);
         Assert.Equal(5, chosen);
         Assert.Equal(Chosen(DellTwo), saved);
+
+        // Found by its model in another socket: shown as that monitor, and saved as it was read,
+        // so that a save of something else in the window writes no new choice.
+        var moved = Lg with { Id = @"\\?\DISPLAY#GSM5AB7#5&1&0&UID9#{e6f0}", Screen = @"\\.\DISPLAY5" };
+        (labels, chosen, saved) = Rows(Chosen(Lg), Tv, moved);
+        Assert.Equal(["Primary", "Pointer", "SAMSUNG (DISPLAY1)", "LG IPS FULLHD (DISPLAY5)"], labels);
+        Assert.Equal(3, chosen);
+        Assert.Equal(Chosen(Lg), saved);
+
+        // One that Windows did not tell everything of cannot be chosen.
+        (labels, _, _) = Rows(null, Tv, Lg with { Id = string.Empty }, DellOne with { Screen = string.Empty });
+        Assert.Equal(["Primary", "Pointer", "SAMSUNG (DISPLAY1)"], labels);
 
         // Not connected: it stays chosen, and the list says so.
         (labels, chosen, saved) = Rows(Chosen(Lg), Tv);
@@ -243,6 +257,36 @@ public class NotificationMonitorTests
             Two);
 
         Assert.Equal([new Point(4064, 1224), new Point(1496, 874), new Point(4064, 1112)], places);
+    }
+
+    [Fact]
+    public void A_pile_as_high_as_its_monitor_goes_on_in_a_new_column()
+    {
+        // Three fit in the 1040 pixels above each other, the wider one makes its column wider,
+        // and the fourth starts the next one. The other monitor's pile is its own.
+        var places = NotificationMonitors.Arrange(
+            [(Left, new Size(400, 300), 16), (Left, new Size(500, 300), 16), (Left, new Size(400, 300), 16), (Left, new Size(400, 300), 16), (Right, new Size(400, 300), 16)],
+            Two);
+        Assert.Equal([new Point(1504, 724), new Point(1404, 412), new Point(1504, 100), new Point(992, 724), new Point(4064, 1124)], places);
+
+        // More than the monitor holds: on it all the same.
+        places = NotificationMonitors.Arrange(Enumerable.Repeat((Left, new Size(900, 900), 16), 4).ToList(), Two);
+        Assert.Equal([new Point(1004, 124), new Point(92, 124), new Point(0, 124), new Point(0, 124)], places);
+        // And one that is higher than the monitor begins at its top.
+        Assert.Equal([new Point(1504, 0)], NotificationMonitors.Arrange([(Left, new Size(400, 1200), 16)], Two));
+    }
+
+    [Fact]
+    public void An_open_window_follows_its_monitor_not_the_name_of_its_screen()
+    {
+        // The LG went and came back, and Windows gave the names the other way round.
+        ConnectedMonitor[] renamed = [Tv with { Screen = Lg.Screen }, Lg with { Screen = Tv.Screen }];
+        Assert.Equal(Tv.Screen, NotificationMonitors.ScreenNow(Lg.Id, Lg.Screen, renamed));
+        // Gone: no screen, which Arrange takes for the primary one, also when its name is another's now.
+        Assert.Equal(string.Empty, NotificationMonitors.ScreenNow(Lg.Id, Lg.Screen, [Tv with { Screen = Lg.Screen }]));
+        // Its id was not known, or Windows tells nothing: the screen it was opened on.
+        Assert.Equal(Lg.Screen, NotificationMonitors.ScreenNow(null, Lg.Screen, renamed));
+        Assert.Equal(Lg.Screen, NotificationMonitors.ScreenNow(Lg.Id, Lg.Screen, []));
     }
 
     [Fact]

@@ -3,9 +3,9 @@ using System.Runtime.InteropServices;
 namespace HASS.Agent.Companion.SystemStatus;
 
 /// <summary>A monitor that is connected and switched on.</summary>
-/// <param name="Id">Windows' own id of it (its device path): the model, and where it is connected.</param>
+/// <param name="Id">Windows' own id of it (its device path): the model, and where it is connected. Empty when Windows did not tell.</param>
 /// <param name="Name">What the monitor calls itself; empty for the panel of a laptop.</param>
-/// <param name="Screen">The Windows name of the screen it shows, such as \\.\DISPLAY2.</param>
+/// <param name="Screen">The Windows name of the screen it shows, such as \\.\DISPLAY2. Empty when Windows did not tell.</param>
 internal sealed record ConnectedMonitor(string Id, string Name, string Screen)
 {
     /// <summary>The screen's name as people write it: DISPLAY2.</summary>
@@ -53,12 +53,14 @@ internal static class ConnectedMonitors
             {
                 var source = new SourceName { Header = Header<SourceName>(GetSourceName, path.SourceAdapter, path.SourceId) };
                 var target = new TargetName { Header = Header<TargetName>(GetTargetName, path.TargetAdapter, path.TargetId) };
-                if (DisplayConfigGetDeviceInfo(ref source) == Success
-                    && DisplayConfigGetDeviceInfo(ref target) == Success
-                    && !string.IsNullOrEmpty(source.Name))
-                {
-                    monitors.Add(new ConnectedMonitor(target.DevicePath ?? string.Empty, target.Name?.Trim() ?? string.Empty, source.Name));
-                }
+                // One that Windows does not tell everything of is in the list all the same: whoever
+                // asks for the only monitor of a model must know that there is another.
+                var screen = DisplayConfigGetDeviceInfo(ref source) == Success ? source.Name ?? string.Empty : string.Empty;
+                var known = DisplayConfigGetDeviceInfo(ref target) == Success;
+                monitors.Add(new ConnectedMonitor(
+                    known ? target.DevicePath ?? string.Empty : string.Empty,
+                    known ? target.Name?.Trim() ?? string.Empty : string.Empty,
+                    screen));
             }
 
             return monitors.OrderBy(monitor => monitor.Screen.Length).ThenBy(monitor => monitor.Screen, StringComparer.OrdinalIgnoreCase).ToList();

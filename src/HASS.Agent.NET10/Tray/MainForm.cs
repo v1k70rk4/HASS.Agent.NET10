@@ -1699,7 +1699,8 @@ internal sealed class MainForm : Form
             new(null, primaryText),
             new(new NotificationMonitorChoice(NotificationMonitors.Pointer, string.Empty), pointerText),
         };
-        rows.AddRange(monitors.Select(monitor => new MonitorItem(
+        var listed = monitors.Where(monitor => monitor.Id.Length > 0 && monitor.Screen.Length > 0).ToList();
+        rows.AddRange(listed.Select(monitor => new MonitorItem(
             new NotificationMonitorChoice(monitor.Id, monitor.Name.Length == 0 ? monitor.ShortScreen : monitor.Name),
             monitor.Label)));
 
@@ -1714,9 +1715,12 @@ internal sealed class MainForm : Form
             return (rows, 1);
         }
 
-        if (NotificationMonitors.Find(choice, monitors) is { } found)
+        // The chosen row keeps the choice as the settings have it, also when the monitor was found
+        // by its model: a save of something else in the window writes no new choice.
+        if (NotificationMonitors.Find(choice, monitors) is { } found && listed.IndexOf(found) is >= 0 and var index)
         {
-            return (rows, 2 + monitors.ToList().IndexOf(found));
+            rows[2 + index] = new MonitorItem(choice, found.Label);
+            return (rows, 2 + index);
         }
 
         rows.Add(new MonitorItem(choice, $"{(choice.Name.Length == 0 ? choice.Id : choice.Name)} {awayText}"));

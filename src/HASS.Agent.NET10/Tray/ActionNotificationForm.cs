@@ -37,10 +37,12 @@ internal sealed class ActionNotificationForm : Form
         string? imageFile,
         Action<string, IReadOnlyDictionary<string, string>> actionSelected,
         Screen screen,
-        string? title = null)
+        string? title = null,
+        string? monitorId = null)
     {
         _actionSelected = actionSelected;
         ScreenName = screen.DeviceName;
+        MonitorId = monitorId;
         _image = LoadImage(imageFile);
 
         // The custom notification name, when one is set, as on the Windows notifications.
@@ -104,6 +106,12 @@ internal sealed class ActionNotificationForm : Form
     /// are arranged again, wherever the mouse pointer has gone since.
     /// </summary>
     public string ScreenName { get; }
+
+    /// <summary>
+    /// The same monitor by its Windows id, when that is known: Windows can give the screens other
+    /// names when a monitor comes or goes.
+    /// </summary>
+    public string? MonitorId { get; }
 
     /// <summary>
     /// The window came to a monitor of another scale (its own was unplugged): everything in it

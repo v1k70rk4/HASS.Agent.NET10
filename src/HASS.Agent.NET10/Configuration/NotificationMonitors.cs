@@ -35,7 +35,8 @@ internal static class NotificationMonitors
     /// <summary>
     /// The monitor of a setting, or null when it is not connected: the one with its id, else, for
     /// a cable that was put in another socket (which changes the id), the one of its model when
-    /// there is just one of that.
+    /// there is just one of that. With a monitor Windows told no model of, there is no knowing
+    /// that, and none is found.
     /// </summary>
     public static ConnectedMonitor? Find(NotificationMonitorChoice choice, IReadOnlyList<ConnectedMonitor> monitors)
     {
@@ -45,7 +46,7 @@ internal static class NotificationMonitors
         }
 
         var model = ModelOf(choice.Id);
-        var ofItsModel = model is null
+        var ofItsModel = model is null || monitors.Any(monitor => ModelOf(monitor.Id) is null)
             ? []
             : monitors.Where(monitor => string.Equals(ModelOf(monitor.Id), model, StringComparison.OrdinalIgnoreCase)).ToList();
         return ofItsModel.Count == 1 ? ofItsModel[0] : null;
@@ -65,6 +66,7 @@ internal static class NotificationMonitors
         }
 
         bool Is(string text) => string.Equals(text, wanted, StringComparison.OrdinalIgnoreCase);
+        monitors = monitors.Where(monitor => monitor.Screen.Length > 0).ToList();
         return monitors.FirstOrDefault(monitor => Is(monitor.Screen) || Is(monitor.ShortScreen) || Is(monitor.Label))
             ?? monitors.FirstOrDefault(monitor => Is(monitor.Name))
             ?? monitors.FirstOrDefault(monitor => Is(monitor.ShortScreen.Replace("DISPLAY", string.Empty, StringComparison.OrdinalIgnoreCase)));
@@ -74,9 +76,8 @@ internal static class NotificationMonitors
     /// The screen a notification's window opens on, by its Windows name: the notification's own
     /// monitor when it names one that is there, else the one of the setting, else the primary.
     /// </summary>
-    /// <param name="monitors">The monitors, asked only when one has to be found.</param>
     /// <param name="pointer">The screen with the mouse pointer.</param>
-    public static string ScreenFor(string? asked, NotificationMonitorChoice? setting, Func<IReadOnlyList<ConnectedMonitor>> monitors, string primary, Func<string> pointer)
+    public static string ScreenFor(string? asked, NotificationMonitorChoice? setting, IReadOnlyList<ConnectedMonitor> monitors, string primary, Func<string> pointer)
     {
         var wanted = asked?.Trim().ToLowerInvariant();
         if (wanted == Primary)
@@ -89,7 +90,7 @@ internal static class NotificationMonitors
             return pointer();
         }
 
-        if (!string.IsNullOrEmpty(wanted) && Named(wanted, monitors()) is { } named)
+        if (!string.IsNullOrEmpty(wanted) && Named(wanted, monitors) is { } named)
         {
             return named.Screen;
         }
@@ -98,8 +99,22 @@ internal static class NotificationMonitors
         {
             null => primary,
             { Id: Pointer } => pointer(),
-            _ => Find(setting, monitors())?.Screen ?? primary
+            _ => Find(setting, monitors) is { Screen.Length: > 0 } found ? found.Screen : primary
         };
+    }
+
+    /// <summary>
+    /// The screen an open window's monitor shows now, by its Windows name: empty when the monitor
+    /// is gone. Without an id, or with no word from Windows, it is the screen it was opened on.
+    /// </summary>
+    public static string ScreenNow(string? monitorId, string openedOn, IReadOnlyList<ConnectedMonitor> monitors)
+    {
+        if (monitorId is null || monitors.Count == 0)
+        {
+            return openedOn;
+        }
+
+        return monitors.FirstOrDefault(monitor => string.Equals(monitor.Id, monitorId, StringComparison.OrdinalIgnoreCase))?.Screen ?? string.Empty;
     }
 
     // \\?\DISPLAY#GSM5AB7#5&19f98165&0&UID28929#{...}: the second part.
@@ -111,8 +126,9 @@ internal static class NotificationMonitors
 
     /// <summary>
     /// Where each open window stands, in the order given: in the bottom right corner of its own
-    /// monitor, above the windows before it on that monitor. A window whose monitor is gone (a
-    /// cable pulled out) stands on the primary one.
+    /// monitor, above the windows before it on that monitor. A pile that is as high as the monitor
+    /// goes on in a new column to its left. A window whose monitor is gone (a cable pulled out)
+    /// stands on the primary one.
     /// </summary>
     /// <param name="windows">The windows' monitors by their Windows name, their sizes, and their distance from the right edge.</param>
     /// <param name="screens">The monitors there are now, with their working areas; one is the primary.</param>
@@ -124,7 +140,9 @@ internal static class NotificationMonitors
         int bottom = 16,
         int gap = 12)
     {
-        var taken = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        // For each monitor: how high its last column is, how far that is from the right edge, and
+        // how wide its widest window is.
+        var columns = new Dictionary<string, (int Height, int Shift, int Width)>(StringComparer.OrdinalIgnoreCase);
         var places = new List<Point>(windows.Count);
         foreach (var (wanted, size, right) in windows)
         {
@@ -135,9 +153,17 @@ internal static class NotificationMonitors
             }
 
             var name = screen.Name ?? string.Empty;
-            var offset = taken.GetValueOrDefault(name, bottom);
-            places.Add(new Point(screen.Area.Right - size.Width - right, screen.Area.Bottom - size.Height - offset));
-            taken[name] = offset + size.Height + gap;
+            var column = columns.GetValueOrDefault(name, (Height: bottom, Shift: 0, Width: 0));
+            if (column.Width > 0 && size.Height + column.Height > screen.Area.Height)
+            {
+                column = (bottom, column.Shift + column.Width + gap, 0);
+            }
+
+            // Never outside the monitor, whatever the number of windows: the last ones overlap then.
+            places.Add(new Point(
+                Math.Max(screen.Area.Left, screen.Area.Right - size.Width - right - column.Shift),
+                Math.Max(screen.Area.Top, screen.Area.Bottom - size.Height - column.Height)));
+            columns[name] = (column.Height + size.Height + gap, column.Shift, Math.Max(column.Width, size.Width));
         }
 
         return places;
