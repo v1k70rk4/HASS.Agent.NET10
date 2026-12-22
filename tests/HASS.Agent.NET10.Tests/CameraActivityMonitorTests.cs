@@ -1,0 +1,45 @@
+using HASS.Agent.Companion.Logging;
+using HASS.Agent.Companion.SystemStatus;
+
+namespace HASS.Agent.Companion.Tests;
+
+/// <summary>
+/// The camera monitor on the thread the tray app has: a window's (STA). Windows' monitor belongs to
+/// the background threads, and called from the window's thread it answers with an exception.
+/// </summary>
+public sealed class CameraActivityMonitorTests
+{
+    [Fact]
+    public void The_monitor_can_be_let_go_on_the_thread_of_a_window()
+    {
+        using var log = new FileLog(Path.Combine(Path.GetTempPath(), "hass-agent-tests.log"));
+        IReadOnlyList<int>? streaming = null;
+        IReadOnlyList<int>? afterwards = [];
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                var monitor = new CameraActivityMonitor(log);
+                streaming = monitor.GetStreamingProcessIds();
+                // As the app does when it leaves. Uncaught there, this ended the app with a crash.
+                monitor.Dispose();
+                monitor.Dispose();
+                afterwards = monitor.GetStreamingProcessIds();
+            }
+            catch (Exception ex)
+            {
+                // Uncaught here, it would end the run.
+                failure = ex;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+
+        Assert.Null(failure);
+        Assert.Null(afterwards);
+        // Without Media Foundation (a server edition of Windows) there was no monitor to let go.
+        Assert.SkipUnless(streaming is not null, "This PC has no camera activity monitor.");
+    }
+}

@@ -13,6 +13,7 @@ internal sealed class CameraActivityMonitor : IDisposable
     private const uint MfVersion = 0x00020070;
     private const uint MfStartupLite = 1;
     private static readonly TimeSpan FirstReportTimeout = TimeSpan.FromMilliseconds(1500);
+    private static readonly TimeSpan StopTimeout = TimeSpan.FromSeconds(2);
 
     private readonly FileLog _log;
     private readonly object _gate = new();
@@ -95,30 +96,49 @@ internal sealed class CameraActivityMonitor : IDisposable
         }
     }
 
+    // Caller holds _gate. In the MTA, where the monitor was made: called from the thread of the
+    // window, which is where the app lets go of it at its exit, Windows' object cannot be reached
+    // and .NET throws an InvalidCastException. Neither a failure nor a stop that hangs may keep
+    // the app from leaving.
     private void Stop()
     {
-        if (_monitor is not null)
+        var (monitor, callback, mfStarted) = (_monitor, _callback, _mfStarted);
+        _monitor = null;
+        _callback = null;
+        _mfStarted = false;
+        _streaming = [];
+        if (monitor is null && !mfStarted)
+        {
+            return;
+        }
+
+        var stopping = Task.Run(() =>
         {
             try
             {
-                _monitor.Stop();
+                if (monitor is not null)
+                {
+                    monitor.Stop();
+                    Marshal.ReleaseComObject(monitor);
+                }
+
+                if (mfStarted)
+                {
+                    _ = MFShutdown();
+                }
             }
-            catch (COMException)
+            catch (Exception ex) when (ex is COMException or InvalidCastException)
             {
+                _log.Warning($"The camera activity monitor did not stop cleanly: {ex.Message}");
             }
 
-            Marshal.ReleaseComObject(_monitor);
-            _monitor = null;
-        }
-
-        _callback = null;
-        if (_mfStarted)
+            // Windows may call it until the monitor has stopped.
+            GC.KeepAlive(callback);
+        });
+        if (!stopping.Wait(StopTimeout))
         {
-            _ = MFShutdown();
-            _mfStarted = false;
+            _log.Warning($"The camera activity monitor did not stop in {StopTimeout.TotalSeconds:0} s; going on without waiting for it.");
         }
-
-        _streaming = [];
     }
 
     private void OnReport(IMFSensorActivitiesReport report)
