@@ -44,6 +44,7 @@ Besides `message` and `title`, the action takes these fields. In the Home Assist
 | `inputs` | Text fields, each with an `id` and a `title` (the hint shown in the empty field). Up to five. What was typed comes back with the pressed button, in `input`, by id. With no button of your own, a *Send* button is added, and its action is `reply`. |
 | `duration` | Seconds on screen, 1 to 60 (default 10). Windows knows two lengths for its own notifications: above 10 it uses the long one, about 25 seconds. |
 | `style` | `toast` or `window`: the [notification style](#notification-style) for this one notification, whatever the setting says. |
+| `monitor` | `primary` or `pointer`: the [monitor](#the-monitor-of-the-own-window) the app's own window opens on, for this one notification (10.14.2+). It goes inside the `data` object of the action. |
 
 ```yaml
 action: hass_agent.send_notification
@@ -84,6 +85,31 @@ The **Notification style** on the Capabilities page decides how a notification i
 - **Own window.** A small always-on-top window in the corner of the screen, visible whatever Windows is doing. It does not take the keyboard focus when it appears, and it closes on its own after the duration, unless somebody has started typing into it.
 
 A single notification can choose with `style`, so the doorbell can use the window while everything else stays a Windows notification.
+
+### The monitor of the own window
+
+> From 10.14.2.
+
+On a PC with several monitors, **Own window opens on**, below the style, decides where the app's own window appears:
+
+- **Primary monitor** (the default): the primary monitor of Windows, as before.
+- **Monitor with the mouse pointer**: the monitor the mouse pointer is on when the notification comes. The window stays there while it is open.
+
+A single notification can choose with `monitor`, inside the `data` object of the action:
+
+```yaml
+action: hass_agent.send_notification
+target:
+  entity_id: notify.my_pc_notifications
+data:
+  title: Doorbell
+  message: "Somebody is at the front door."
+  style: window
+  data:
+    monitor: pointer
+```
+
+Where a Windows notification appears is up to Windows; this setting does not change it.
 
 **Custom name** (10.10.0+), right below: the name above the Windows notifications and the title of the app's own window, *HASS.Agent .NET10* unless you tick it and write your own, for example to tell several PCs apart. Windows keeps that name in the app's registration, which the app writes again at every start, so the app puts your name back each time. It is one name for all notifications of the PC. Windows keeps the name it read for the app while the app has notifications in the notification centre, so saving a changed name clears the app's notifications from there; the next one shows the new name.
 

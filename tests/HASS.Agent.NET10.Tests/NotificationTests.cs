@@ -115,6 +115,79 @@ public class NotificationStyleTests
     }
 }
 
+public class NotificationMonitorTests
+{
+    private const string Left = @"\\.\DISPLAY1";
+    private const string Right = @"\\.\DISPLAY2";
+
+    // The primary one with a taskbar, and a second one to its right.
+    private static readonly (string Name, Rectangle Area, bool Primary)[] Two =
+    [
+        (Right, new Rectangle(1920, 0, 2560, 1440), false),
+        (Left, new Rectangle(0, 0, 1920, 1040), true),
+    ];
+
+    [Theory]
+    [InlineData("primary", "primary")]
+    [InlineData(" Pointer ", "pointer")]
+    [InlineData("DISPLAY2", "primary")]
+    [InlineData(null, "primary")]
+    public void The_monitor_is_one_of_the_two(string? value, string expected)
+    {
+        Assert.Equal(expected, NotificationMonitors.Normalize(value));
+        // A notification with none of the two keeps to the setting.
+        Assert.Equal("pointer", NotificationMonitors.Normalize("DISPLAY2", fallback: NotificationMonitors.Pointer));
+    }
+
+    [Fact]
+    public void Every_window_stands_in_the_corner_of_its_own_monitor()
+    {
+        // The second window on the right monitor stands above the first one there, and the one
+        // on the left monitor at the bottom of that: each monitor has a pile of its own.
+        var places = NotificationMonitors.Arrange(
+            [(Right, new Size(400, 200), 16), (Left, new Size(400, 150), 24), (Right, new Size(400, 100), 16)],
+            Two);
+
+        Assert.Equal([new Point(4064, 1224), new Point(1496, 874), new Point(4064, 1112)], places);
+    }
+
+    [Fact]
+    public void A_window_whose_monitor_is_gone_moves_to_the_primary_one()
+    {
+        // On top of the window that is there already, not over it.
+        var places = NotificationMonitors.Arrange(
+            [(Left, new Size(400, 200), 16), (@"\\.\DISPLAY7", new Size(400, 100), 16)],
+            Two);
+
+        Assert.Equal([new Point(1504, 824), new Point(1504, 712)], places);
+    }
+
+    [Theory]
+    [InlineData("""{"message":"x","data":{"monitor":"pointer"}}""", "pointer")]
+    [InlineData("""{"message":"x","data":{"style":"window"}}""", null)]
+    [InlineData("""{"message":"x","data":{"monitor":null}}""", null)]
+    // A number, as a monitor is often named: the notification must still be read.
+    [InlineData("""{"message":"x","data":{"monitor":2}}""", null)]
+    public void The_monitor_of_a_notification_is_read(string json, string? expected)
+    {
+        var notification = JsonSerializer.Deserialize<NotificationPayload>(json, new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
+        Assert.Equal("x", notification.Message);
+        Assert.Equal(expected, notification.Data?.MonitorName);
+    }
+
+    [Fact]
+    public void The_setting_is_the_primary_monitor_unless_it_is_set()
+    {
+        Assert.Equal("primary", new CompanionSettings().NotificationMonitor);
+        var edited = new CompanionSettings { NotificationMonitor = null! };
+        edited.Normalize();
+        Assert.Equal("primary", edited.NotificationMonitor);
+        var set = new CompanionSettings { NotificationMonitor = "Pointer" };
+        set.Normalize();
+        Assert.Equal("pointer", set.NotificationMonitor);
+    }
+}
+
 public class NotificationPictureAddressTests
 {
     [Theory]

@@ -109,6 +109,16 @@ internal sealed class NotificationDataPayload
     /// <summary>"toast" or "window": overrides the notification style setting for this one.</summary>
     public string? Style { get; init; }
 
+    /// <summary>
+    /// "primary" or "pointer": overrides the monitor of the app's own window for this one. Any
+    /// kind of value, so that one that is no text (a monitor's number) costs the choice only,
+    /// not the notification.
+    /// </summary>
+    public JsonElement? Monitor { get; init; }
+
+    [JsonIgnore]
+    public string? MonitorName => Monitor is { ValueKind: JsonValueKind.String } monitor ? monitor.GetString() : null;
+
     public List<NotificationActionPayload>? Actions { get; init; } = [];
 
     public List<NotificationInputPayload?>? Inputs { get; init; } = [];

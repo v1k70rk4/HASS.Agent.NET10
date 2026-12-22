@@ -131,7 +131,10 @@
       "About.SettingsChangedCheckAgain",
       "Mp.VolumeDevice",
       "Mp.VolumeDeviceHint",
-      "Mp.VolumeDeviceAway"
+      "Mp.VolumeDeviceAway",
+      "Cap.NotificationMonitor",
+      "Cap.NotificationMonitorPrimary",
+      "Cap.NotificationMonitorPointer"
     ]
   },
   "strings": {
@@ -302,6 +305,9 @@
     "Cap.NotificationStyle": "Benachrichtigungsstil",
     "Cap.NotificationStyleToast": "Windows-Benachrichtigung",
     "Cap.NotificationStyleWindow": "Eigenes Fenster (immer sichtbar)",
+    "Cap.NotificationMonitor": "Eigenes Fenster auf",
+    "Cap.NotificationMonitorPrimary": "Hauptbildschirm",
+    "Cap.NotificationMonitorPointer": "Bildschirm mit dem Mauszeiger",
     "Cap.CustomNotificationName": "Eigener Name",
     "Cap.CustomNotificationNameHint": "Der Name über den Windows-Benachrichtigungen dieses PCs und\nder Titel des eigenen Fensters anstelle von „HASS.Agent .NET10“.\nPraktisch bei mehreren PCs.\n\nBeim Speichern eines geänderten Namens werden die\nBenachrichtigungen der App aus dem Info-Center entfernt:\nWindows liest den Namen erst wieder ein, wenn keine mehr da sind.",
     "Cap.MediaPlayer": "Mediaplayer (Tray-App)",

@@ -107,7 +107,10 @@
       "About.SettingsChangedCheckAgain",
       "Mp.VolumeDevice",
       "Mp.VolumeDeviceHint",
-      "Mp.VolumeDeviceAway"
+      "Mp.VolumeDeviceAway",
+      "Cap.NotificationMonitor",
+      "Cap.NotificationMonitorPrimary",
+      "Cap.NotificationMonitorPointer"
     ]
   },
   "strings": {
@@ -278,6 +281,9 @@
     "Cap.NotificationStyle": "Стиль уведомлений",
     "Cap.NotificationStyleToast": "Уведомление Windows",
     "Cap.NotificationStyleWindow": "Собственное окно (всегда видно)",
+    "Cap.NotificationMonitor": "Собственное окно на",
+    "Cap.NotificationMonitorPrimary": "Основной монитор",
+    "Cap.NotificationMonitorPointer": "Монитор с указателем мыши",
     "Cap.CustomNotificationName": "Своё название",
     "Cap.CustomNotificationNameHint": "Имя над уведомлениями Windows от этого ПК и\nзаголовок собственного окна вместо «HASS.Agent .NET10».\nУдобно, если у вас несколько компьютеров.\n\nПри сохранении нового имени приложение удалит свои\nуведомления из центра уведомлений. Windows прочитает\nновое имя, только когда уведомлений не останется.",
     "Cap.MediaPlayer": "Медиаплеер (приложение в трее)",

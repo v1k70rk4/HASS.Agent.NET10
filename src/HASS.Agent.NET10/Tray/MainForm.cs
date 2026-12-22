@@ -98,6 +98,7 @@ internal sealed class MainForm : Form
 
     private readonly CheckBox _capNotify = new();
     private readonly ComboBox _notificationStyle = new() { DropDownStyle = ComboBoxStyle.DropDownList };
+    private readonly ComboBox _notificationMonitor = new() { DropDownStyle = ComboBoxStyle.DropDownList };
     private readonly CheckBox _customNotificationName = new();
     private readonly TextBox _notificationName = new();
     private readonly TextBox _webViewUrl = new();
@@ -1118,6 +1119,7 @@ internal sealed class MainForm : Form
     }
 
     private static readonly string[] NotificationStyleValues = [NotificationStyles.Toast, NotificationStyles.Window];
+    private static readonly string[] NotificationMonitorValues = [NotificationMonitors.Primary, NotificationMonitors.Pointer];
 
     private Panel BuildCapabilitiesPage()
     {
@@ -1125,13 +1127,18 @@ internal sealed class MainForm : Form
 
         AddPageTitle(page, S("Cap.Title"));
 
-        var card1 = MakeCard(page, 28, 56, 600, 340, S("Cap.Functions"));
+        var card1 = MakeCard(page, 28, 56, 600, 376, S("Cap.Functions"));
         var y = 44;
         y = AddCheck(card1, _capNotify, S("Cap.Notifications"), y);
         // Same order as NotificationStyleValues.
         _notificationStyle.Items.Add(S("Cap.NotificationStyleToast"));
         _notificationStyle.Items.Add(S("Cap.NotificationStyleWindow"));
         y = AddField(card1, S("Cap.NotificationStyle"), _notificationStyle, y + 2, inputWidth: 260) + 2;
+        // Same order as NotificationMonitorValues. Open to change with the Windows style too: a
+        // single notification can ask for the window, and it is used when Windows shows none.
+        _notificationMonitor.Items.Add(S("Cap.NotificationMonitorPrimary"));
+        _notificationMonitor.Items.Add(S("Cap.NotificationMonitorPointer"));
+        y = AddField(card1, S("Cap.NotificationMonitor"), _notificationMonitor, y, inputWidth: 260) + 2;
 
         // The tick box takes the place of the field's label.
         _customNotificationName.Text = S("Cap.CustomNotificationName");
@@ -1182,7 +1189,7 @@ internal sealed class MainForm : Form
             Text = S("Cap.Seconds"), Location = Pt(296, y - 30), AutoSize = true, ForeColor = TextMuted
         });
 
-        var cmdY = 408;
+        var cmdY = 444;
         var card2 = MakeCard(page, 28, cmdY, 600, 50 + SystemCommandCatalog.Commands.Count * 30 + 16, S("Cap.Commands"));
         y = 44;
         card2.Controls.Add(new Label { Text = S("Cap.ColTray"), Font = new Font("Segoe UI", 8.5F, FontStyle.Bold), ForeColor = TextMuted, Location = Pt(320, y), AutoSize = true });
@@ -3848,6 +3855,7 @@ internal sealed class MainForm : Form
 
         _capNotify.Checked = _settings.MqttNotificationsEnabled;
         _notificationStyle.SelectedIndex = Math.Max(0, Array.IndexOf(NotificationStyleValues, _settings.NotificationStyle));
+        _notificationMonitor.SelectedIndex = Math.Max(0, Array.IndexOf(NotificationMonitorValues, _settings.NotificationMonitor));
         _customNotificationName.Checked = _settings.CustomNotificationNameEnabled;
         _notificationName.Text = _settings.CustomNotificationName;
         _notificationName.Enabled = _settings.CustomNotificationNameEnabled;
@@ -4383,6 +4391,7 @@ internal sealed class MainForm : Form
 
         _settings.MqttNotificationsEnabled = _capNotify.Checked;
         _settings.NotificationStyle = NotificationStyleValues[Math.Max(0, _notificationStyle.SelectedIndex)];
+        _settings.NotificationMonitor = NotificationMonitorValues[Math.Max(0, _notificationMonitor.SelectedIndex)];
         _settings.CustomNotificationNameEnabled = _customNotificationName.Checked;
         _settings.CustomNotificationName = _notificationName.Text.Trim();
         _settings.MqttMediaPlayerEnabled = _capMedia.Checked;

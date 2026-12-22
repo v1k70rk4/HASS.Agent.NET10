@@ -569,7 +569,14 @@ internal sealed class TrayApplicationContext : ApplicationContext, INotification
 
     private void ShowWindowNotification(NotificationPayload notification, string? imageFile)
     {
-        var form = new ActionNotificationForm(notification, imageFile, RaiseNotificationAction, _settings.EffectiveNotificationName);
+        var monitor = NotificationMonitors.Normalize(notification.Data?.MonitorName, _settings.NotificationMonitor);
+        var primary = Screen.PrimaryScreen ?? Screen.AllScreens[0];
+        var form = new ActionNotificationForm(
+            notification,
+            imageFile,
+            RaiseNotificationAction,
+            monitor == NotificationMonitors.Pointer ? Screen.FromPoint(Cursor.Position) : primary,
+            _settings.EffectiveNotificationName);
 
         _actionNotifications.Add(form);
         form.FormClosed += (_, _) =>
@@ -584,11 +591,14 @@ internal sealed class TrayApplicationContext : ApplicationContext, INotification
 
     private void RepositionActionNotifications()
     {
-        var bottomOffset = 16;
-        foreach (var form in _actionNotifications.AsEnumerable().Reverse())
+        // The newest at the bottom.
+        var forms = _actionNotifications.AsEnumerable().Reverse().ToList();
+        var places = NotificationMonitors.Arrange(
+            forms.Select(form => (form.ScreenName, form.Size, form.RightEdge)).ToList(),
+            Screen.AllScreens.Select(screen => (screen.DeviceName, screen.WorkingArea, screen.Primary)).ToList());
+        for (var index = 0; index < forms.Count; index++)
         {
-            form.PositionFromBottom(bottomOffset);
-            bottomOffset += form.Height + 12;
+            forms[index].Location = places[index];
         }
     }
 

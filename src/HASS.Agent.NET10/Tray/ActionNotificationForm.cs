@@ -36,9 +36,11 @@ internal sealed class ActionNotificationForm : Form
         NotificationPayload notification,
         string? imageFile,
         Action<string, IReadOnlyDictionary<string, string>> actionSelected,
+        Screen screen,
         string? title = null)
     {
         _actionSelected = actionSelected;
+        ScreenName = screen.DeviceName;
         _image = LoadImage(imageFile);
 
         // The custom notification name, when one is set, as on the Windows notifications.
@@ -58,6 +60,12 @@ internal sealed class ActionNotificationForm : Form
         Font = new Font("Segoe UI", 9F);
         AutoScaleMode = AutoScaleMode.None;
         Padding = new Padding(0);
+
+        // Made on its monitor before anything is measured: the sizes below are counted with the
+        // scale of the monitor the window is on, which a window has only once it is there.
+        Location = screen.WorkingArea.Location;
+        _ = Handle;
+
         ClientSize = new Size(D(LogicalWidth), D(200));
 
         var y = AddTitle(notification, D(16));
@@ -67,8 +75,6 @@ internal sealed class ActionNotificationForm : Form
         y = AddActionButtons(notification, y);
         y = AddDismissButton(y);
         ClientSize = new Size(D(LogicalWidth), y + D(14));
-
-        PositionFromBottom(16);
 
         _timer.Interval = notification.TimeoutMilliseconds;
         _timer.Tick += (_, _) => Close();
@@ -93,11 +99,14 @@ internal sealed class ActionNotificationForm : Form
         }
     }
 
-    public void PositionFromBottom(int bottomOffset)
-    {
-        var area = Screen.PrimaryScreen?.WorkingArea ?? SystemInformation.WorkingArea;
-        Location = new Point(area.Right - Width - D(16), area.Bottom - Height - bottomOffset);
-    }
+    /// <summary>
+    /// The monitor the window was opened on, by its Windows name. It stays there when the windows
+    /// are arranged again, wherever the mouse pointer has gone since.
+    /// </summary>
+    public string ScreenName { get; }
+
+    /// <summary>The window's distance from the right edge of its monitor.</summary>
+    public int RightEdge => D(16);
 
     protected override void OnPaint(PaintEventArgs e)
     {
