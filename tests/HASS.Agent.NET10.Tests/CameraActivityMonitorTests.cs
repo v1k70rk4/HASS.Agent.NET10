@@ -14,15 +14,33 @@ public sealed class CameraActivityMonitorTests
     public void What_comes_after_a_step_that_failed_is_done_too()
     {
         var done = new List<string>();
-        var failures = new List<string>();
-        CameraActivityMonitor.RunEach(
-            ex => failures.Add(ex.Message),
+        var failures = CameraActivityMonitor.RunEach(
             () => throw new COMException("stop"),
             () => throw new InvalidCastException("release"),
             () => done.Add("shutdown"));
 
-        Assert.Equal(["stop", "release"], failures);
+        Assert.Equal(["stop", "release"], failures.Select(failure => failure.Message));
         Assert.Equal(["shutdown"], done);
+    }
+
+    [Fact]
+    public void No_monitor_is_started_while_an_earlier_one_hangs_in_its_stop()
+    {
+        using var log = new FileLog(Path.Combine(Path.GetTempPath(), "hass-agent-tests.log"));
+        using var monitor = new CameraActivityMonitor(log);
+        var hanging = new TaskCompletionSource();
+        CameraActivityMonitor.HangingStop = hanging.Task;
+        try
+        {
+            Assert.Null(monitor.GetStreamingProcessIds());
+        }
+        finally
+        {
+            hanging.SetResult();
+        }
+
+        // Not given up for good: once the stop has ended, the same monitor starts.
+        Assert.SkipUnless(monitor.GetStreamingProcessIds() is not null, "This PC has no camera activity monitor.");
     }
 
     [Fact]
