@@ -13,6 +13,13 @@ internal sealed class CameraActivityMonitor : IDisposable
     private const uint MfVersion = 0x00020070;
     private const uint MfStartupLite = 1;
     private static readonly TimeSpan FirstReportTimeout = TimeSpan.FromMilliseconds(1500);
+    private static readonly TimeSpan StopTimeout = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// A stop that hung and was not waited for. While it goes on, no monitor of this process is
+    /// started: "Test value" in the settings window makes one each time, and they would pile up.
+    /// </summary>
+    internal static Task? HangingStop { get; set; }
 
     private readonly FileLog _log;
     private readonly object _gate = new();
@@ -46,6 +53,11 @@ internal sealed class CameraActivityMonitor : IDisposable
 
             if (_monitor is null)
             {
+                if (HangingStop is { IsCompleted: false })
+                {
+                    return null;
+                }
+
                 // The tray app's sensor cycle may run on an STA thread; the monitor and its
                 // callbacks live in the MTA, so it is created there.
                 var error = Task.Run(Start).GetAwaiter().GetResult();
@@ -95,30 +107,78 @@ internal sealed class CameraActivityMonitor : IDisposable
         }
     }
 
+    // Caller holds _gate. In the MTA, where the monitor was made: called from the thread of the
+    // window, which is where the app lets go of it at its exit, Windows' object cannot be reached
+    // and .NET throws an InvalidCastException. Neither a failure nor a stop that hangs may keep
+    // the app from leaving.
     private void Stop()
     {
-        if (_monitor is not null)
+        var (monitor, callback, mfStarted) = (_monitor, _callback, _mfStarted);
+        _monitor = null;
+        _callback = null;
+        _mfStarted = false;
+        _streaming = [];
+        if (monitor is null && !mfStarted)
+        {
+            return;
+        }
+
+        var stopping = Task.Run(() =>
+        {
+            var failures = RunEach(
+                () => monitor?.Stop(),
+                () =>
+                {
+                    if (monitor is not null)
+                    {
+                        Marshal.ReleaseComObject(monitor);
+                    }
+                },
+                () =>
+                {
+                    if (mfStarted)
+                    {
+                        _ = MFShutdown();
+                    }
+                });
+
+            // Windows may call it until the monitor has stopped.
+            GC.KeepAlive(callback);
+
+            // Written last: a log that hangs must not keep anything from being let go.
+            foreach (var failure in failures)
+            {
+                _log.Warning($"The camera activity monitor did not stop cleanly: {failure.Message}");
+            }
+        });
+        if (!stopping.Wait(StopTimeout))
+        {
+            HangingStop = stopping;
+            // Not written from here: the log may be what the stop hangs on.
+            _ = Task.Run(() => _log.Warning($"The camera activity monitor did not stop in {StopTimeout.TotalSeconds:0} s; going on without waiting for it."));
+        }
+    }
+
+    /// <summary>
+    /// Runs every step, also after one that failed: a stop that throws must not keep the rest from
+    /// being let go. Answers with the failures.
+    /// </summary>
+    internal static IReadOnlyList<Exception> RunEach(params Action[] steps)
+    {
+        var failures = new List<Exception>();
+        foreach (var step in steps)
         {
             try
             {
-                _monitor.Stop();
+                step();
             }
-            catch (COMException)
+            catch (Exception ex) when (ex is COMException or InvalidCastException)
             {
+                failures.Add(ex);
             }
-
-            Marshal.ReleaseComObject(_monitor);
-            _monitor = null;
         }
 
-        _callback = null;
-        if (_mfStarted)
-        {
-            _ = MFShutdown();
-            _mfStarted = false;
-        }
-
-        _streaming = [];
+        return failures;
     }
 
     private void OnReport(IMFSensorActivitiesReport report)
