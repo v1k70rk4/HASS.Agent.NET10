@@ -17,6 +17,8 @@ The active Windows media session in Home Assistant as a `media_player` entity:
 
 The media player uses the Windows global media transport sessions for playback control and a Windows audio endpoint for volume and mute (the default output, unless you [choose another one](#the-volume-device)), so it follows whatever plays: Spotify, a browser, the Movies & TV app, a game. It is handled by the tray app, since the session belongs to the logged-in user.
 
+When Windows reports a track, playback or volume change, the tray app sends the new state to Home Assistant. It groups events that arrive together. If a player sends no notifications, the tray app still checks every two seconds.
+
 <figure class="shot" markdown>
 ![The Media player page of the app](../images/ui-media-player.png){ width="700" }
 <figcaption>The Media player page</figcaption>
