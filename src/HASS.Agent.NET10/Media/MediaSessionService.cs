@@ -30,6 +30,9 @@ internal sealed class MediaSessionService : IDisposable
     // unwinding at the same moment), so each transition runs to its end before the next.
     private readonly SemaphoreSlim _lifecycle = new(1, 1);
 
+    // What one press of a Windows volume key changes, in percent.
+    private const int VolumeKeyStep = 2;
+
     // What an announcement changed on the PC, kept until the announcement is over so that
     // it can be undone: the user's own volume and mute, and the session it paused.
     private sealed record AnnouncementRestore(int Volume, bool Muted, GlobalSystemMediaTransportControlsSession? PausedSession);
@@ -65,7 +68,10 @@ internal sealed class MediaSessionService : IDisposable
 
             _publishState = publishState;
             _publishThumbnail = publishThumbnail;
-            _sessionManager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
+            // Not longer than a stop waits: a stop that had to wait for this one would clean up
+            // after the next connection has started, and take what plays there with it.
+            _sessionManager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync()
+                .AsTask(cancellationToken).WaitAsync(StopPatience, cancellationToken);
 
             _cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             // The token, not the field: the worker must not depend on what _cts holds by the
@@ -78,6 +84,17 @@ internal sealed class MediaSessionService : IDisposable
         {
             _lifecycle.Release();
         }
+    }
+
+    // The monitor calls into Windows, and such a call takes no cancellation: around a sleep it
+    // may not come back at all. Who waits for the monitor to stop does not wait longer than this.
+    private static readonly TimeSpan StopPatience = TimeSpan.FromSeconds(5);
+
+    /// <summary>For the tests: the monitor as if it had been started, without Windows' media sessions.</summary>
+    internal void RunningAs(Task worker, CancellationTokenSource cts)
+    {
+        _worker = worker;
+        _cts = cts;
     }
 
     public async Task StopAsync()
@@ -103,11 +120,16 @@ internal sealed class MediaSessionService : IDisposable
                 {
                     try
                     {
-                        await _worker;
+                        await _worker.WaitAsync(StopPatience).ConfigureAwait(false);
                     }
                     catch (OperationCanceledException)
                     {
                         // Expected during shutdown.
+                    }
+                    catch (TimeoutException)
+                    {
+                        // It is cancelled: should the call come back after all, it ends there.
+                        _log.Warning("The media session monitor is stuck in a call into Windows; going on without waiting for it.");
                     }
                 }
             }
@@ -147,11 +169,19 @@ internal sealed class MediaSessionService : IDisposable
 
         switch (commandName)
         {
+            // The volume keys work on the Windows default output. With another device chosen
+            // for the volume, what a key does is done to that one: the step, and the mute off.
             case "volumeup":
-                MediaKeySender.VolumeUp();
+                if (!_audioEndpoint.StepChosenVolume(VolumeKeyStep))
+                {
+                    MediaKeySender.VolumeUp();
+                }
                 break;
             case "volumedown":
-                MediaKeySender.VolumeDown();
+                if (!_audioEndpoint.StepChosenVolume(-VolumeKeyStep))
+                {
+                    MediaKeySender.VolumeDown();
+                }
                 break;
             case "setvolume":
                 if (TryGetInt(command.Data, out var volume))
@@ -164,7 +194,7 @@ internal sealed class MediaSessionService : IDisposable
                 {
                     _audioEndpoint.SetMuted(muted);
                 }
-                else
+                else if (!_audioEndpoint.ToggleChosenMuted())
                 {
                     MediaKeySender.MuteToggle();
                 }
@@ -256,13 +286,24 @@ internal sealed class MediaSessionService : IDisposable
         StopAsync().GetAwaiter().GetResult();
     }
 
+    /// <summary>
+    /// Whether a round of the monitor that failed is worth a warning. A session that is just
+    /// closing can fail a call where it mostly answers with nothing, and the next round, two
+    /// seconds on, no longer sees it: one failure alone goes to the debug log. One that comes
+    /// again right after is warned of, once for as long as it lasts.
+    /// </summary>
+    internal static bool WarnsOfFailure(int failuresInARow) => failuresInARow == 2;
+
     private async Task MonitorAsync(CancellationToken cancellationToken)
     {
+        var failures = 0;
         while (!cancellationToken.IsCancellationRequested)
         {
             try
             {
                 var message = await BuildStateMessageAsync();
+                // Stopped while Windows took its time: what is published from here on is the next monitor's.
+                cancellationToken.ThrowIfCancellationRequested();
                 if (_publishState is not null)
                 {
                     await _publishState(message);
@@ -274,6 +315,7 @@ internal sealed class MediaSessionService : IDisposable
                     // With the cover switched off "no artwork" goes out once, which takes the
                     // last cover off the card in Home Assistant.
                     var thumbnail = session is not null && _settings.MediaPlayerCoverArtEnabled ? await ReadThumbnailAsync(session) : null;
+                    cancellationToken.ThrowIfCancellationRequested();
                     var hash = thumbnail is not null
                         ? Convert.ToHexString(SHA256.HashData(thumbnail))
                         : null;
@@ -282,16 +324,28 @@ internal sealed class MediaSessionService : IDisposable
                     // has not changed is not decoded and re-encoded every cycle.
                     if (hash != _lastThumbnailHash)
                     {
+                        var cover = thumbnail is null ? null : await ShrinkThumbnailAsync(thumbnail, _log);
+                        cancellationToken.ThrowIfCancellationRequested();
                         _lastThumbnailHash = hash;
-                        await _publishThumbnail(thumbnail is null ? null : await ShrinkThumbnailAsync(thumbnail, _log));
+                        await _publishThumbnail(cover);
                     }
                 }
+
+                failures = 0;
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 // With the kind and the place: this is a failure that comes once in a long while,
                 // and its message alone ("Object reference not set...") does not tell which call it was.
-                _log.Warning($"Unable to publish media state: {ex.GetType().Name} in {ExceptionPlace.Of(ex)}: {ex.Message}");
+                var failure = $"Unable to publish media state: {ExceptionPlace.Describe(ex)}";
+                if (WarnsOfFailure(++failures))
+                {
+                    _log.Warning(failure);
+                }
+                else
+                {
+                    _log.Debug(failure);
+                }
             }
 
             await Task.Delay(TimeSpan.FromSeconds(2), cancellationToken);
@@ -427,7 +481,12 @@ internal sealed class MediaSessionService : IDisposable
         // list for a moment and answers these with nothing.
         var mediaProperties = await session.TryGetMediaPropertiesAsync();
         var playbackInfo = session.GetPlaybackInfo();
-        var (duration, position) = TimelineOf(session.GetTimelineProperties());
+        var timeline = session.GetTimelineProperties();
+        var (duration, position) = TimelineOf(timeline);
+        if (timeline is not null)
+        {
+            position = PositionNow(position, timeline.EndTime.TotalSeconds, timeline.LastUpdatedTime, DateTimeOffset.UtcNow, IsPlaying(playbackInfo), playbackInfo?.PlaybackRate);
+        }
 
         return new MediaStateMessage
         {
@@ -466,6 +525,32 @@ internal sealed class MediaSessionService : IDisposable
         return timeline is null
             ? (0, 0)
             : (Math.Max(0, (timeline.EndTime - timeline.StartTime).TotalSeconds), Math.Max(0, timeline.Position.TotalSeconds));
+    }
+
+    /// <summary>
+    /// Where the playback is now, in seconds. Windows gives the position as it was when the
+    /// app last reported it, and many apps (browsers among them) report only on play, pause
+    /// and seek: sent as it is every cycle, Home Assistant's progress bar jumps back to that
+    /// old point again and again. So while it plays, the time since that report is added, at
+    /// the speed the app plays at. An app that gave no time of report, or one from the future,
+    /// keeps the position it gave.
+    /// </summary>
+    /// <param name="end">The end of the track on the scale the position is on (the timeline's
+    /// end, not its length: the two differ when the timeline does not start at zero).</param>
+    internal static double PositionNow(double position, double end, DateTimeOffset reportedAt, DateTimeOffset now, bool playing, double? playbackRate)
+    {
+        // An app that never set the time leaves it at the start of Windows' calendar (1601).
+        if (!playing || reportedAt.Year < 2000 || reportedAt >= now)
+        {
+            return position;
+        }
+
+        var rate = playbackRate is > 0 ? playbackRate.Value : 1;
+        var current = position + (now - reportedAt).TotalSeconds * rate;
+
+        // Not past the end. A timeline with no end (a stream), or a position that is past it
+        // already, has nothing to stop at: stopping there would move the position back.
+        return Math.Round(end > 0 && end >= position ? Math.Min(current, end) : current, 3);
     }
 
     private MediaPlayer CreateLocalPlayer()
@@ -631,7 +716,9 @@ internal sealed class MediaSessionService : IDisposable
                 }
             }
 
-            _announcementRestore = new AnnouncementRestore(_audioEndpoint.GetVolume(), _audioEndpoint.GetMuted(), paused);
+            // The sound plays on the Windows default output, so that is the one to make heard,
+            // also when another device is chosen for the volume.
+            _announcementRestore = new AnnouncementRestore(_audioEndpoint.GetDefaultOutputVolume(), _audioEndpoint.GetDefaultOutputMuted(), paused);
 
             // Before the volume goes up: the Sendspin player would be as loud as the announcement.
             if (AnnouncementActiveChanged is { } ducking)
@@ -643,8 +730,8 @@ internal sealed class MediaSessionService : IDisposable
             }
         }
 
-        _audioEndpoint.SetMuted(false);
-        _audioEndpoint.SetVolume(_settings.AnnouncementVolume);
+        _audioEndpoint.SetDefaultOutputMuted(false);
+        _audioEndpoint.SetDefaultOutputVolume(_settings.AnnouncementVolume);
         _log.Info($"Announcement: volume set to {_settings.AnnouncementVolume}%" + (_announcementRestore.PausedSession is not null ? ", playing media paused." : "."));
     }
 
@@ -660,8 +747,8 @@ internal sealed class MediaSessionService : IDisposable
 
         try
         {
-            _audioEndpoint.SetVolume(restore.Volume);
-            _audioEndpoint.SetMuted(restore.Muted);
+            _audioEndpoint.SetDefaultOutputVolume(restore.Volume);
+            _audioEndpoint.SetDefaultOutputMuted(restore.Muted);
             if (restore.PausedSession is not null)
             {
                 await restore.PausedSession.TryPlayAsync();

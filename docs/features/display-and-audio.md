@@ -33,4 +33,4 @@ The *Audio sessions* sensor lists the apps with their volumes as attributes; an 
 
 ## Volume and mute
 
-The PC's own volume is on the [media player](media-player.md), with the **Volume** and **Muted** sensors next to it, and the `volume_up`, `volume_down` and `toggle_mute` [system commands](../commands/index.md) as buttons. The **Microphone muted** sensor tells about the default recording device.
+The PC's own volume is on the [media player](media-player.md), with the **Volume** and **Muted** sensors next to it, and the `volume_up`, `volume_down` and `toggle_mute` [system commands](../commands/index.md) as buttons. All of them work on the Windows default output, or on the [volume device](media-player.md#the-volume-device) chosen on the **Media player** page. The **Microphone muted** sensor tells about the default recording device.

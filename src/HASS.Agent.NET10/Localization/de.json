@@ -128,7 +128,13 @@
       "About.ProxyTestFailed",
       "About.ProxyNotUsable",
       "About.ProxyChangedMeanwhile",
-      "About.SettingsChangedCheckAgain"
+      "About.SettingsChangedCheckAgain",
+      "Mp.VolumeDevice",
+      "Mp.VolumeDeviceHint",
+      "Mp.VolumeDeviceAway",
+      "Cap.NotificationMonitor",
+      "Cap.NotificationMonitorPrimary",
+      "Cap.NotificationMonitorPointer"
     ]
   },
   "strings": {
@@ -299,6 +305,9 @@
     "Cap.NotificationStyle": "Benachrichtigungsstil",
     "Cap.NotificationStyleToast": "Windows-Benachrichtigung",
     "Cap.NotificationStyleWindow": "Eigenes Fenster (immer sichtbar)",
+    "Cap.NotificationMonitor": "Eigenes Fenster auf",
+    "Cap.NotificationMonitorPrimary": "Hauptbildschirm",
+    "Cap.NotificationMonitorPointer": "Bildschirm mit dem Mauszeiger",
     "Cap.CustomNotificationName": "Eigener Name",
     "Cap.CustomNotificationNameHint": "Der Name über den Windows-Benachrichtigungen dieses PCs und\nder Titel des eigenen Fensters anstelle von „HASS.Agent .NET10“.\nPraktisch bei mehreren PCs.\n\nBeim Speichern eines geänderten Namens werden die\nBenachrichtigungen der App aus dem Info-Center entfernt:\nWindows liest den Namen erst wieder ein, wenn keine mehr da sind.",
     "Cap.MediaPlayer": "Mediaplayer (Tray-App)",
@@ -307,6 +316,9 @@
     "Mp.Player": "Mediaplayer",
     "Mp.PlayerHelp": "Was auf diesem PC abgespielt wird, als Mediaplayer in Home Assistant: Titel, Wiedergabe / Pause, Überspringen, Spulen, Lautstärke, Cover.",
     "Mp.CoverArt": "Das Cover an Home Assistant senden",
+    "Mp.VolumeDevice": "Lautstärke-Gerät",
+    "Mp.VolumeDeviceHint": "Die Ausgabe, deren Lautstärke und Stummschaltung der Mediaplayer einstellt. Die Sensoren Lautstärke und Stummgeschaltet und die Lautstärke-Befehle folgen ihr ebenfalls. Eine Durchsage wird auf der Windows-Standardausgabe abgespielt, egal was hier gewählt ist.",
+    "Mp.VolumeDeviceAway": "(nicht verbunden)",
     "Mp.Announcements": "Durchsagen",
     "Mp.AnnouncementsHelp": "Eine play_media-Aktion, die mit announce gesendet wird (TTS, ein Türklingelton), soll gehört werden, auch auf einem stummgeschalteten PC.",
     "Mp.AnnounceVolume": "Für eine Durchsage die Stummschaltung aufheben und die Lautstärke einstellen, danach zurücksetzen",

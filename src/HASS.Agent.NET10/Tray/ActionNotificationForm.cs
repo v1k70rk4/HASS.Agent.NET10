@@ -36,9 +36,13 @@ internal sealed class ActionNotificationForm : Form
         NotificationPayload notification,
         string? imageFile,
         Action<string, IReadOnlyDictionary<string, string>> actionSelected,
-        string? title = null)
+        Screen screen,
+        string? title = null,
+        string? monitorId = null)
     {
         _actionSelected = actionSelected;
+        ScreenName = screen.DeviceName;
+        MonitorId = monitorId;
         _image = LoadImage(imageFile);
 
         // The custom notification name, when one is set, as on the Windows notifications.
@@ -58,6 +62,12 @@ internal sealed class ActionNotificationForm : Form
         Font = new Font("Segoe UI", 9F);
         AutoScaleMode = AutoScaleMode.None;
         Padding = new Padding(0);
+
+        // Made on its monitor before anything is measured: the sizes below are counted with the
+        // scale of the monitor the window is on, which a window has only once it is there.
+        Location = screen.WorkingArea.Location;
+        _ = Handle;
+
         ClientSize = new Size(D(LogicalWidth), D(200));
 
         var y = AddTitle(notification, D(16));
@@ -67,8 +77,6 @@ internal sealed class ActionNotificationForm : Form
         y = AddActionButtons(notification, y);
         y = AddDismissButton(y);
         ClientSize = new Size(D(LogicalWidth), y + D(14));
-
-        PositionFromBottom(16);
 
         _timer.Interval = notification.TimeoutMilliseconds;
         _timer.Tick += (_, _) => Close();
@@ -93,11 +101,42 @@ internal sealed class ActionNotificationForm : Form
         }
     }
 
-    public void PositionFromBottom(int bottomOffset)
+    /// <summary>
+    /// The monitor the window was opened on, by its Windows name. It stays there when the windows
+    /// are arranged again, wherever the mouse pointer has gone since.
+    /// </summary>
+    public string ScreenName { get; }
+
+    /// <summary>
+    /// The same monitor by its Windows id, when that is known: Windows can give the screens other
+    /// names when a monitor comes or goes.
+    /// </summary>
+    public string? MonitorId { get; }
+
+    /// <summary>
+    /// The window came to a monitor of another scale (its own was unplugged): everything in it
+    /// takes that monitor's scale. The fonts follow by themselves.
+    /// </summary>
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
     {
-        var area = Screen.PrimaryScreen?.WorkingArea ?? SystemInformation.WorkingArea;
-        Location = new Point(area.Right - Width - D(16), area.Bottom - Height - bottomOffset);
+        var height = ClientSize.Height;
+        var bounds = Controls.Cast<Control>().Select(control => control.Bounds).ToList();
+        base.OnDpiChanged(e);
+
+        var factor = (double)e.DeviceDpiNew / e.DeviceDpiOld;
+        int Scaled(int value) => (int)Math.Round(value * factor);
+        for (var index = 0; index < bounds.Count; index++)
+        {
+            var was = bounds[index];
+            Controls[index].Bounds = new Rectangle(Scaled(was.X), Scaled(was.Y), Scaled(was.Width), Scaled(was.Height));
+        }
+
+        ClientSize = new Size((int)Math.Round(LogicalWidth * e.DeviceDpiNew / 96.0), Scaled(height));
+        Invalidate();
     }
+
+    /// <summary>The window's distance from the right edge of its monitor.</summary>
+    public int RightEdge => D(16);
 
     protected override void OnPaint(PaintEventArgs e)
     {
@@ -123,7 +162,9 @@ internal sealed class ActionNotificationForm : Form
     /// <summary>Logical (96 DPI) pixels to the pixels of the screen the window is on.</summary>
     private int D(int value) => (int)Math.Round(value * DeviceDpi / 96.0);
 
-    private int ContentWidth => ClientSize.Width - D(SideMargin) * 2;
+    // From the design, not from ClientSize: while the window is being made on a monitor of another
+    // scale, that still answers with the width at the primary monitor's scale.
+    private int ContentWidth => D(LogicalWidth) - D(SideMargin) * 2;
 
     private int AddTitle(NotificationPayload notification, int y)
     {
@@ -133,7 +174,8 @@ internal sealed class ActionNotificationForm : Form
             Location = new Point(D(SideMargin), y),
             Size = new Size(ContentWidth, D(24)),
             Text = string.IsNullOrWhiteSpace(notification.Title) ? "Home Assistant" : notification.Title.Trim(),
-            Font = new Font(Font, FontStyle.Bold),
+            // Not made from Font: that one is scaled to the monitor already, and would be again.
+            Font = new Font("Segoe UI", 9F, FontStyle.Bold),
             ForeColor = PrimaryTextColor,
             BackColor = BackColor,
             AutoEllipsis = true,
@@ -269,7 +311,7 @@ internal sealed class ActionNotificationForm : Form
         foreach (var action in actions)
         {
             var button = CreateActionButton(action);
-            if (x > D(SideMargin) && x + button.Width > ClientSize.Width - D(SideMargin))
+            if (x > D(SideMargin) && x + button.Width > D(LogicalWidth) - D(SideMargin))
             {
                 x = D(SideMargin);
                 y += D(42);

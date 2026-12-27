@@ -23,10 +23,12 @@ hass_agent_service_update         # Windows service status + capabilities
 hass_agent_update_state           # available app update (drives the update entity)
 hass_agent_sensor_update          # sensor values
 hass_agent_media_update           # media player state
-hass_agent_media_thumbnail        # media thumbnail (base64)
+hass_agent_media_thumbnail        # media thumbnail (base64), only to an integration older than 10.14.1
 hass_agent_notification_action    # notification button press
 hass_agent_hotkey                 # hotkey press (10.9.0+)
 ```
+
+Pictures do not go on the event bus: Home Assistant's recorder stores what is there, and warns in its log about an event over 32 KB. A screenshot is handed over with the integration's `hass_agent/screenshot` command, and the cover of what plays with `hass_agent/media_thumbnail` (app and integration 10.14.1 or newer; with an older integration the cover is still an event).
 
 Commands sent by the integration to the app:
 

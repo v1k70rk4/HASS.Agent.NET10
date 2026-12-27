@@ -2,6 +2,84 @@
 
 Every release of HASS.Agent .NET10, newest first. The downloads are on the [releases page](https://github.com/v1k70rk4/HASS.Agent.NET10/releases).
 
+## 10.14.2-beta.3
+
+> **Beta.** Out on the beta channel: tick **Beta updates** under **About → Update settings** to be offered the beta, or take it from the [releases page](https://github.com/v1k70rk4/HASS.Agent.NET10/releases). The current stable release is **10.14.1**, below.
+
+The third beta of 10.14.2: you choose the monitor the app's own notification window opens on, and closing the tray app no longer ends in a crash. Everything from beta.1 and beta.2 is in it. Built on .NET 10.0.16, as 10.14.1. Works with the Home Assistant integration **10.6.7** or newer; the integration **10.14.1** is still the one for it. Signed release.
+
+- **New: the monitor of the notification window.** The app's own notification window always opened on the primary monitor, where it is easily missed by somebody working on another one. **Own window opens on** on the **Capabilities** page chooses the primary monitor, as before, the monitor with the mouse pointer, or one of the PC's monitors. A single notification can choose too, with `monitor` in the `data` object of the action. The window takes the scale of its monitor, and when a monitor is unplugged its windows move to the primary one. Where a Windows notification appears is still up to Windows. More in [Notifications](docs/features/notifications.md#the-monitor-of-the-own-window). Asked for in [#257](https://github.com/v1k70rk4/HASS.Agent.NET10/issues/257) by @BuddySplash, thank you!
+- **Fixed: many notification windows at once ran over the top of the screen.** They go on in a new column now.
+- **Fixed: closing the tray app ended in a crash.** Since 10.9.2, each time the tray app was closed, Windows recorded a crash of HASS.Agent. Nothing was lost by it, and nothing showed it but the Windows event log: the connections were closed by then.
+
+Beta.1 and beta.2, below, are in it: after a sleep the app finds its way back to Home Assistant over the HA API, the clipboard sensor no longer piles up handles, and the media player's volume can follow an output device of your choice.
+
+## 10.14.2-beta.2
+
+> **Beta.** Out on the beta channel: tick **Beta updates** under **About → Update settings** to be offered the beta, or take it from the [releases page](https://github.com/v1k70rk4/HASS.Agent.NET10/releases). The current stable release is **10.14.1**, below.
+
+The second beta of 10.14.2: the media player's volume can follow an output device of your choice. Everything from beta.1 is in it. Built on .NET 10.0.16, as 10.14.1. Works with the Home Assistant integration **10.6.7** or newer; the integration **10.14.1** is still the one for it. Signed release.
+
+- **New: a volume device for the media player.** On a PC with several outputs in use, the Windows default is not always the one to turn up and down. **Volume device** on the **Media player** page chooses the output whose volume and mute the media player in Home Assistant works with: the Windows default, as before, or one of the PC's output devices. Nothing is re-routed: the default output of Windows stays what it was. The **Volume** and **Muted** sensors and the volume commands follow the same device. While the chosen device is not there (a headset unplugged, a TV switched off), the volume reads 0 and setting it does nothing: the app does not turn to another output in its place. The one exception is a device whose id Windows does not have at all, as in settings brought over from another PC: that one is looked up by its name, and the first active output of that name is used. An announcement still plays on the Windows default output. More in [Media player](docs/features/media-player.md#the-volume-device). Asked for in [#253](https://github.com/v1k70rk4/HASS.Agent.NET10/issues/253) by @Science4583, thank you!
+
+Beta.1, below, is in it: after a sleep the app finds its way back to Home Assistant over the HA API, and the clipboard sensor no longer piles up handles.
+
+## 10.14.2-beta.1
+
+> **Beta.** Out on the beta channel: tick **Beta updates** under **About → Update settings** to be offered the beta, or take it from the [releases page](https://github.com/v1k70rk4/HASS.Agent.NET10/releases). The current stable release is **10.14.1**, below.
+
+The first beta of 10.14.2: after a sleep, the app finds its way back to Home Assistant over the HA API, and the clipboard sensor no longer piles up handles. Built on .NET 10.0.16, as 10.14.1. Works with the Home Assistant integration **10.6.7** or newer; the integration **10.14.1** is still the one for it. Signed release.
+
+- **Fixed: over the HA API the tray app could stay off Home Assistant after a sleep, until it was started again.** Its entities went unavailable, and the log said nothing. Two ways into that are closed: a connection that was still open on the PC with nobody at the other end, and a part of the app that was stuck in a call into Windows while the old connection was being closed. The app now checks that Home Assistant answers, and connects again when it does not, as a rule within two minutes. A part that does not stop no longer holds up the next connection, over MQTT too, and connecting itself has a limit of one minute. Reported in [#246](https://github.com/v1k70rk4/HASS.Agent.NET10/issues/246) by @Z-weapon, thank you!
+- **The log says why a HA API connection was lost**, and which part of the app did not stop in time.
+- **A media player that cannot start no longer takes the HA API connection down.** The sensors and the commands keep working without it, as they already did over MQTT.
+- **Fixed: the clipboard sensor left something open each time it was read.** "Clipboard text available" started a thread every five seconds, and the handles of those threads stayed open: thousands in a day. It asks Windows directly now, without a thread.
+- **A program that does not end no longer holds up the sensors.** The Wi-Fi, "Sleep blocked" and command sensors read what another program writes, and wait for it only as long as they should, also when that program leaves another one running behind it.
+- **Libraries**: WebView2 1.0.4402.50.
+
+## 10.14.1
+
+Fixes for the media player and for the speeds read from LibreHardwareMonitor: the progress bar in Home Assistant follows the playback, over the HA API the cover of what plays stays off Home Assistant's event bus, and a network or drive speed is reported in its own unit. Built on .NET 10.0.16, the .NET security update of December. Works with the Home Assistant integration **10.6.7** or newer; the integration **10.14.1** is out at the same time. Signed release.
+
+**Media player**
+
+- **Fixed: the media player's progress bar in Home Assistant kept jumping back.** Windows gives the position of a track as it was when the app that plays it last reported it, and many apps, browsers among them, report only on play, pause and seek. HASS.Agent sent that old position every two seconds, so the bar in Home Assistant moved on for a moment and then jumped back to the last pause or seek point. What is sent now is where the playback is at that moment, at the speed the app plays at. Reported in [#236](https://github.com/v1k70rk4/HASS.Agent.NET10/issues/236).
+- **Over the HA API the cover of what plays stays off Home Assistant's event bus.** The cover went out as an event, and Home Assistant's recorder takes every event for one to store: for each cover over 32 KB it wrote `Event data for hass_agent_media_thumbnail exceed maximum size of 32768 bytes` in Home Assistant's log, and it kept the smaller ones in its database. The app hands the cover to the integration with a command now, as it does a screenshot. This takes the integration 10.14.1; with an older one the cover goes as before. Nothing changes over MQTT.
+- **A media player that is just closing no longer leaves a warning that ends in nothing.** When an app that plays something closes, Windows can fail a call with a code and no text, and the log had `Unable to publish media state: COMException in MediaSessionService.BuildStateMessageAsync:` with nothing after it. The line names the code now, and a failure that is gone two seconds later is not a warning any more.
+
+**Sensors**
+
+- **Fixed: a network or drive speed read from LibreHardwareMonitor.** LibreHardwareMonitor shows a speed in KB/s below 1 MB/s and in MB/s above it, and the custom sensor passed on the number without the unit: a sensor made while the adapter was idle reported a download of 43 MB/s as 43, less than a slow one. The sensor now reports the speed in its own unit. A sensor made before keeps its unit and reports the right number; a new one gets `MB/s`, which Home Assistant knows as a data rate, so the unit can be changed on the entity. The number is counted as Home Assistant counts it (1 MB/s is 1 000 000 B/s), about 5% above what LibreHardwareMonitor shows, which counts in 1024s. More in [Custom sensors](docs/sensors/custom.md#lhm-librehardwaremonitor).
+
+**Translations and libraries**
+
+- **Italian**: a feature that is off is *disattivata*, like its *Attiva* and *Disattiva* buttons, by @lollox80 in [#239](https://github.com/v1k70rk4/HASS.Agent.NET10/pull/239), thank you!
+- **Built on .NET 10.0.16** (SDK 10.0.405), the .NET security update of December. Windows Update does not patch the runtime inside the app, so this release is how its fixes reach it. Two of them are in how .NET reads JSON, and the app reads JSON in every message from Home Assistant and from the MQTT broker (CVE-2026-136570, CVE-2026-128145): a crafted message could have used up memory or processor time. The rest are in parts the app is not known to reach.
+- **Libraries**: WebView2 1.0.4370.26, and the 10.0.16 builds of the two System packages.
+
+**The betas before it**, with their notes as they were:
+
+<details markdown="1">
+<summary><b>10.14.1-beta.2</b>: the media player's progress bar follows the playback</summary>
+
+The second beta of 10.14.1: the media player's progress bar in Home Assistant follows the playback. Everything from beta.1 is in it. Built on .NET 10.0.15, as 10.14.0. Works with the Home Assistant integration **10.6.7** or newer; the integration **10.14.0** is still the one for it. Signed release.
+
+- **Fixed: the media player's progress bar in Home Assistant kept jumping back.** Windows gives the position of a track as it was when the app that plays it last reported it, and many apps, browsers among them, report only on play, pause and seek. HASS.Agent sent that old position every two seconds, so the bar in Home Assistant moved on for a moment and then jumped back to the last pause or seek point. What is sent now is where the playback is at that moment, at the speed the app plays at. Nothing changes in the integration. Reported in [#236](https://github.com/v1k70rk4/HASS.Agent.NET10/issues/236).
+
+Beta.1, below, is in it: the fix for the network and drive speeds read from LibreHardwareMonitor.
+
+</details>
+
+<details markdown="1">
+<summary><b>10.14.1-beta.1</b>: a network or drive speed read from LibreHardwareMonitor</summary>
+
+The first beta of 10.14.1: a fix for the network and drive speeds read from LibreHardwareMonitor. Built on .NET 10.0.15, as 10.14.0. Works with the Home Assistant integration **10.6.7** or newer; the integration **10.14.0** is still the one for it. Signed release.
+
+- **Fixed: a network or drive speed read from LibreHardwareMonitor.** LibreHardwareMonitor shows a speed in KB/s below 1 MB/s and in MB/s above it, and the custom sensor passed on the number without the unit: a sensor made while the adapter was idle reported a download of 43 MB/s as 43, less than a slow one. The sensor now reports the speed in its own unit. A sensor made before keeps its unit and reports the right number; a new one gets `MB/s`, which Home Assistant knows as a data rate, so the unit can be changed on the entity. The number is counted as Home Assistant counts it (1 MB/s is 1 000 000 B/s), about 5% above what LibreHardwareMonitor shows, which counts in 1024s. More in [Custom sensors](docs/sensors/custom.md#lhm-librehardwaremonitor).
+- **Libraries**: WebView2 1.0.4370.26.
+
+</details>
+
 ## 10.14.0
 
 The everyday settings out of the Danger Zone, a proxy for the updates, an About page with the update settings in dialogs of their own, and settings saves that keep what another user's app changed. With them update errors that say why, media covers over MQTT with a broker that sets no packet limit, the app in Italian, and a log that says which part of the app wrote each line. Built on .NET 10.0.15, as 10.13.1. Works with the Home Assistant integration **10.6.7** or newer; the integration **10.14.0** is out at the same time. Signed release.

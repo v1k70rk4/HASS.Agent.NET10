@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 
 namespace HASS.Agent.Companion.Logging;
@@ -35,6 +36,30 @@ internal static partial class ExceptionPlace
         }
 
         return $"{Name(ours)} (in {Name(thrower)})";
+    }
+
+    public static string Describe(Exception exception) => Describe(exception, typeof(ExceptionPlace).Assembly);
+
+    /// <summary>
+    /// A failure for a log line: its kind, its place and its message. A call into Windows can
+    /// fail with a code and no text at all, which left the line ending in nothing; such a
+    /// failure is told by its code.
+    /// </summary>
+    internal static string Describe(Exception exception, Assembly own)
+    {
+        var message = exception.Message.Trim();
+        if (message.Length == 0)
+        {
+            message = "no message";
+        }
+
+        var code = $"0x{exception.HResult:X8}";
+        if (exception is COMException && !message.Contains(code, StringComparison.OrdinalIgnoreCase))
+        {
+            message += $" ({code})";
+        }
+
+        return $"{exception.GetType().Name} in {Of(exception, own)}: {message}";
     }
 
     private static string Name(MethodBase method)
