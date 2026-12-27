@@ -48,7 +48,7 @@ Besides `message` and `title`, the action takes these fields. In the Home Assist
 | `position` | `bottom_right`, `bottom_left`, `top_right`, `top_left` or `center`: [where on its monitor](#the-position-and-the-size-of-the-own-window) the app's own window stands, for this one notification (10.14.2+). |
 | `size` | `normal`, `large` or `extra_large`: [how big](#the-position-and-the-size-of-the-own-window) the app's own window is, for this one notification (10.14.2+). |
 
-`monitor`, `position` and `size` have an input of their own with the integration 10.14.2 or newer. With an older one they go inside a `data` object of the action.
+`monitor`, `position` and `size` are for the app's own window only: a Windows notification does not follow them. They have an input of their own with the integration 10.14.2 or newer. With an older one they go inside a `data` object of the action.
 
 ```yaml
 action: hass_agent.send_notification
@@ -141,6 +141,8 @@ data:
 ```
 
 With a value that is none of those in the table above, the setting decides.
+
+Both are for the app's own window only. How big a Windows notification is and where it stands is up to Windows; these settings do not change it.
 
 **Custom name** (10.10.0+), right below: the name above the Windows notifications and the title of the app's own window, *HASS.Agent .NET10* unless you tick it and write your own, for example to tell several PCs apart. Windows keeps that name in the app's registration, which the app writes again at every start, so the app puts your name back each time. It is one name for all notifications of the PC. Windows keeps the name it read for the app while the app has notifications in the notification centre, so saving a changed name clears the app's notifications from there; the next one shows the new name.
 
