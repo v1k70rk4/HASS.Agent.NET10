@@ -21,7 +21,7 @@ When Windows reports a new track, play, pause or a volume change, the tray app g
 
 <figure class="shot" markdown>
 ![The Media player page of the app](../images/ui-media-player.png){ width="700" }
-<figcaption>The Media player page</figcaption>
+<figcaption>The Media player page: the volume device, and the devices that get a volume and a mute of their own</figcaption>
 </figure>
 
 ## The Media player page
@@ -30,13 +30,13 @@ Its settings are on the **Media player** page of the app (10.10.0+):
 
 - **Media player (tray app)**: the switch for the whole entity.
 - **Send the cover art to Home Assistant**: off, the entity keeps the title and the controls but shows no picture. Over the HA API the picture travels as base64 and is a third larger than over MQTT, which is one reason to switch it off.
-- **Volume device** (10.14.2+): the output whose volume the media player sets, see [below](#the-volume-device).
+- **Volume device** (10.15.0+): the output whose volume the media player sets, see [below](#the-volume-device).
 - **Announcements**: see below.
 - **Turning the PC on and off from Home Assistant**: nothing to set on the PC. The media player's *turn on* and *turn off* live in the integration's options in Home Assistant (**Settings → Devices & services → HASS.Agent → Configure**) and are off until you turn them on there; the page tells which of sleep, hibernate and shutdown this PC allows, as ticked under **Capabilities → System commands**. The integration's [Entities](../integration/entities.md#turning-the-pc-on-and-off-with-the-media-player) page explains the options.
 
 ## The volume device
 
-> From 10.14.2.
+> From 10.15.0.
 
 The media player's volume and mute work on the Windows default output device. On a PC with several outputs in use, where the default is not the one you turn up and down, **Volume device** on the **Media player** page chooses another one:
 
@@ -55,7 +55,7 @@ An [announcement](#announcements) plays on the Windows default output, so its vo
 
 ## Volume and mute of other devices
 
-> From 10.14.2, with the integration 10.14.2 or newer.
+> From 10.15.0, with the integration 10.15.0 or newer.
 
 The media player sets the volume of one device. For any other output, and for a microphone, tick the device under **Volume and mute in Home Assistant** on the Media player page. Each ticked device gets two entities of its own in Home Assistant:
 
@@ -119,6 +119,11 @@ It is off until you turn it on, in the **Sendspin player (Music Assistant)** car
 2. **Player name**: the name in Music Assistant, the device name when left empty.
 3. **Output**: **Windows default**, which follows the default when it changes, or a device of its own by name.
 4. Pair it. The player shows up in Music Assistant on its own, and Music Assistant asks for its pairing token. **Copy pairing token** puts it on the clipboard; paste it there.
+
+<figure class="shot" markdown>
+![The Sendspin player card on the Media player page](../images/ui-media-player-sendspin.png){ width="700" }
+<figcaption>The Sendspin player card, further down on the Media player page</figcaption>
+</figure>
 
 The status line under the settings says what the player is doing: waiting for Music Assistant, connected, not paired yet, playing (what, and on which output), or what is in the way.
 

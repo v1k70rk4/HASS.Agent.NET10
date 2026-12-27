@@ -44,11 +44,11 @@ Besides `message` and `title`, the action takes these fields. In the Home Assist
 | `inputs` | Text fields, each with an `id` and a `title` (the hint shown in the empty field). Up to five. What was typed comes back with the pressed button, in `input`, by id. With no button of your own, a *Send* button is added, and its action is `reply`. |
 | `duration` | Seconds on screen, 1 to 60 (default 10). Windows knows two lengths for its own notifications: above 10 it uses the long one, about 25 seconds. |
 | `style` | `toast` or `window`: the [notification style](#notification-style) for this one notification, whatever the setting says. |
-| `monitor` | `primary`, `pointer` or a monitor of the PC: the [monitor](#the-monitor-of-the-own-window) the app's own window opens on, for this one notification (10.14.2+). |
-| `position` | `bottom_right`, `bottom_left`, `top_right`, `top_left` or `center`: [where on its monitor](#the-position-and-the-size-of-the-own-window) the app's own window stands, for this one notification (10.14.2+). |
-| `size` | `normal`, `large` or `extra_large`: [how big](#the-position-and-the-size-of-the-own-window) the app's own window is, for this one notification (10.14.2+). |
+| `monitor` | `primary`, `pointer` or a monitor of the PC: the [monitor](#the-monitor-of-the-own-window) the app's own window opens on, for this one notification (10.15.0+). |
+| `position` | `bottom_right`, `bottom_left`, `top_right`, `top_left` or `center`: [where on its monitor](#the-position-and-the-size-of-the-own-window) the app's own window stands, for this one notification (10.15.0+). |
+| `size` | `normal`, `large` or `extra_large`: [how big](#the-position-and-the-size-of-the-own-window) the app's own window is, for this one notification (10.15.0+). |
 
-`monitor`, `position` and `size` are for the app's own window only: a Windows notification does not follow them. They have an input of their own with the integration 10.14.2 or newer. With an older one they go inside a `data` object of the action.
+`monitor`, `position` and `size` are for the app's own window only: a Windows notification does not follow them. They have an input of their own with the integration 10.15.0 or newer. With an older one they go inside a `data` object of the action.
 
 ```yaml
 action: hass_agent.send_notification
@@ -90,9 +90,14 @@ The **Notification style** on the Capabilities page decides how a notification i
 
 A single notification can choose with `style`, so the doorbell can use the window while everything else stays a Windows notification.
 
+<figure class="shot" markdown>
+![The notification settings on the Capabilities page](../images/ui-capabilities-notifications.png){ width="600" }
+<figcaption>The notification settings on the Capabilities page: the style, and the monitor, the position and the size of the own window</figcaption>
+</figure>
+
 ### The monitor of the own window
 
-> From 10.14.2.
+> From 10.15.0.
 
 On a PC with several monitors, **Own window opens on**, below the style, decides where the app's own window appears:
 
@@ -119,7 +124,7 @@ Where a Windows notification appears is up to Windows; this setting does not cha
 
 ### The position and the size of the own window
 
-> From 10.14.2.
+> From 10.15.0.
 
 **Window position** and **Window size**, below the monitor, decide where on that monitor the app's own window stands and how big it is:
 

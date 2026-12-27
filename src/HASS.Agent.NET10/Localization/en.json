@@ -199,7 +199,7 @@
     "Mp.VolumeDeviceHint": "The output whose volume and mute the media player sets. The Volume and Muted sensors and the volume commands follow it too. An announcement plays on the Windows default output, whatever is chosen here.",
     "Mp.VolumeDeviceAway": "(not connected)",
     "Mp.LevelDevices": "Volume and mute in Home Assistant",
-    "Mp.LevelDevicesHelp": "Each device ticked here gets a volume and a mute entity of its own in Home Assistant, whether it is the default device or not. They go with the tray app's system sensors, and need the integration 10.14.2 or newer.",
+    "Mp.LevelDevicesHelp": "Each device ticked here gets a volume and a mute entity of its own in Home Assistant, whether it is the default device or not. They go with the tray app's system sensors, and need the integration 10.15.0 or newer.",
     "Mp.LevelOutput": "Output: {0}",
     "Mp.LevelInput": "Microphone: {0}",
     "Mp.Announcements": "Announcements",

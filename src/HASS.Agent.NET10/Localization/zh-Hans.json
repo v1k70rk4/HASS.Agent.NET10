@@ -215,7 +215,7 @@
     "Mp.VolumeDeviceHint": "媒体播放器调节音量和静音所针对的输出设备；“音量”与“静音状态”传感器以及音量命令也会跟随此处设置。注意：所有通知音都始终使用Windows默认声音输出设备，不受此处选择影响。",
     "Mp.VolumeDeviceAway": "（未连接）",
     "Mp.LevelDevices": "在HomeAssistant中控制音量和静音",
-    "Mp.LevelDevicesHelp": "此处勾选的每个设备都会在HomeAssistant中获得各自的音量和静音实体，无论它是否为默认设备。它们随托盘应用的系统传感器一起工作，需要集成版本10.14.2或更高。",
+    "Mp.LevelDevicesHelp": "此处勾选的每个设备都会在HomeAssistant中获得各自的音量和静音实体，无论它是否为默认设备。它们随托盘应用的系统传感器一起工作，需要集成版本10.15.0或更高。",
     "Mp.LevelOutput": "输出：{0}",
     "Mp.LevelInput": "麦克风：{0}",
     "Mp.Announcements": "通知音",
