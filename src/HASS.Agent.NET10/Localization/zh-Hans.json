@@ -4,14 +4,6 @@
     "name": "中文(简体)",
     "cultures": [
       "zh-Hans"
-    ],
-    "todo": [
-      "Mp.VolumeDevice",
-      "Mp.VolumeDeviceHint",
-      "Mp.VolumeDeviceAway",
-      "Cap.NotificationMonitor",
-      "Cap.NotificationMonitorPrimary",
-      "Cap.NotificationMonitorPointer"
     ]
   },
   "strings": {
@@ -182,7 +174,7 @@
     "Cap.NotificationStyle": "通知渠道",
     "Cap.NotificationStyleToast": "Windows原生通知",
     "Cap.NotificationStyleWindow": "独立窗口通知",
-    "Cap.NotificationMonitor": "自有窗口显示在",
+    "Cap.NotificationMonitor": "独立窗口显示的位置",
     "Cap.NotificationMonitorPrimary": "主显示器",
     "Cap.NotificationMonitorPointer": "鼠标指针所在的显示器",
     "Cap.CustomNotificationName": "自定义通知标题",
@@ -193,8 +185,8 @@
     "Mp.Player": "播放控制",
     "Mp.PlayerHelp": "在HomeAssistant中注册为媒体播放器，可控制PC的播放状态，可显示标题、封面，可控制播放/暂停、切歌、进度条和音量。",
     "Mp.CoverArt": "专辑封面发送到HomeAssistant",
-    "Mp.VolumeDevice": "音量设备",
-    "Mp.VolumeDeviceHint": "播放控制调节音量和静音的输出设备。音量和静音状态传感器以及音量命令也跟随它。通知音始终在Windows默认输出设备上播放，与此处的选择无关。",
+    "Mp.VolumeDevice": "音量控制设备",
+    "Mp.VolumeDeviceHint": "媒体播放器调节音量和静音所针对的输出设备；“音量”与“静音状态”传感器以及音量命令也会跟随此处设置。注意：所有通知音都始终使用Windows默认声音输出设备，不受此处选择影响。",
     "Mp.VolumeDeviceAway": "（未连接）",
     "Mp.Announcements": "通知音",
     "Mp.AnnouncementsHelp": "此功能可让静音的设备，在需要播放音频时，临时调高音量播放音频(包括但不限于TTS，提示音等)，播放完成后会自动恢复原有音量。",
@@ -296,7 +288,7 @@
     "Editor.CommandTitle": "自定义指令",
     "Editor.SensorTitle": "自定义传感器",
     "Editor.Test": "测试",
-    "Editor.Ok": "OK",
+    "Editor.Ok": "确定",
     "Editor.Browse": "浏览...",
     "Editor.Connection": "连接...",
     "Editor.ConnectionUrl": "实例地址",
