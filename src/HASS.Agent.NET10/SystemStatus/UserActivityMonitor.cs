@@ -24,11 +24,12 @@ internal sealed class UserActivityMonitor : IDisposable
     private bool _xInputAvailable = true;
     private volatile bool _disposed;
 
-    internal UserActivityMonitor(FileLog log, Func<bool>? enabled = null)
+    internal UserActivityMonitor(FileLog log, Func<bool>? enabled = null,
+        Func<uint, GamepadState?>? readGamepad = null)
     {
         _log = log;
         _enabled = enabled ?? (() => true);
-        _gamepads = new GamepadPoller(ReadGamepad, () => Environment.TickCount64);
+        _gamepads = new GamepadPoller(readGamepad ?? ReadGamepad, () => Environment.TickCount64);
         var cursorKnown = GetCursorPos(out var point);
         _activity = new IdleActivityTracker(() => Environment.TickCount64,
             cursorKnown ? point.X : null, cursorKnown ? point.Y : null);

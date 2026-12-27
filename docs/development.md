@@ -38,6 +38,8 @@ dotnet test --project tests/HASS.Agent.NET10.Tests -c Release
 
 `global.json` selects the Microsoft.Testing.Platform runner that xUnit v3 uses. The installer signature tests need a signed release installer, which is too big for the repository. CI downloads the installer of the latest release; locally, set `HASS_AGENT_SIGNED_INSTALLER` to one (for example `artifacts\installer\HASS.Agent.NET10-Setup-<version>.exe` after `build-exe.ps1 -Tag`), otherwise those tests are skipped. The audio tests run on the PC's own default output device and are skipped where there is none; they play silence and read, and the one that turns the mute over for a moment to see the notification runs only with `HASS_AGENT_AUDIO_TESTS=1`. The popup window tests that put small empty windows on the screen for a few seconds run only with `HASS_AGENT_WINDOW_TESTS=1`.
 
+The idle-input integration test sends a nonprinting key and briefly moves/restores the pointer. It runs only with HASS_AGENT_INPUT_TESTS=1, on an isolated Windows test desktop. It exercises the native keyboard/mouse hooks with simulated XInput states; it does not need a physical controller or change any device settings. Do not enable it on a desktop someone is using.
+
 Every bug fix comes with a test that fails without the fix, so the same bug cannot come back unnoticed.
 
 ## GitHub Actions
