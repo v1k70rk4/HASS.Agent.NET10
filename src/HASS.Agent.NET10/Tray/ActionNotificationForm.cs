@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Windows.Forms;
+using HASS.Agent.Companion.Configuration;
 using HASS.Agent.Companion.Http;
 using HASS.Agent.Companion.Runtime;
 
@@ -30,19 +31,60 @@ internal sealed class ActionNotificationForm : Form
     private readonly System.Windows.Forms.Timer _timer = new();
     private readonly List<(string Id, TextBox Box)> _inputs = [];
     private readonly Image? _image;
+    private double _zoom;
+
+    // The fonts a change of size made: each is let go when the next change replaces it, and the
+    // last ones with the window. Fonts from elsewhere (Windows scales them to a monitor) are not ours.
+    private readonly HashSet<Font> _resized = [];
     private Button? _firstAction;
 
+    /// <summary>
+    /// The window in the size asked for, or in the biggest smaller one that has room on its
+    /// monitor: a big window with a picture and text fields can be taller than a small monitor.
+    /// </summary>
+    /// <param name="room">The room there is for the window; the working area of its monitor unless the tests give another.</param>
+    public static ActionNotificationForm Create(
+        NotificationPayload notification,
+        string? imageFile,
+        Action<string, IReadOnlyDictionary<string, string>> actionSelected,
+        Screen screen,
+        string? title,
+        string? monitorId,
+        string size,
+        string position,
+        Rectangle? room = null)
+    {
+        ActionNotificationForm? form = null;
+        foreach (var candidate in NotificationSizes.FromDownwards(size))
+        {
+            form?.Dispose();
+            form = new ActionNotificationForm(notification, imageFile, actionSelected, screen, title, monitorId, NotificationSizes.Factor(candidate), position);
+            if (NotificationSizes.Fits(form.Size, room ?? screen.WorkingArea, form.Edge))
+            {
+                break;
+            }
+        }
+
+        return form!;
+    }
+
+    /// <param name="zoom">How many times the normal size everything in the window is.</param>
+    /// <param name="position">Where on its monitor the window stands (<see cref="NotificationPositions"/>).</param>
     public ActionNotificationForm(
         NotificationPayload notification,
         string? imageFile,
         Action<string, IReadOnlyDictionary<string, string>> actionSelected,
         Screen screen,
         string? title = null,
-        string? monitorId = null)
+        string? monitorId = null,
+        double zoom = 1.0,
+        string position = NotificationPositions.BottomRight)
     {
         _actionSelected = actionSelected;
+        _zoom = zoom;
         ScreenName = screen.DeviceName;
         MonitorId = monitorId;
+        Position = NotificationPositions.Normalize(position);
         _image = LoadImage(imageFile);
 
         // The custom notification name, when one is set, as on the Windows notifications.
@@ -59,7 +101,7 @@ internal sealed class ActionNotificationForm : Form
         MinimizeBox = false;
         BackColor = SurfaceColor;
         ForeColor = PrimaryTextColor;
-        Font = new Font("Segoe UI", 9F);
+        Font = new Font("Segoe UI", Points(9F));
         AutoScaleMode = AutoScaleMode.None;
         Padding = new Padding(0);
 
@@ -113,6 +155,9 @@ internal sealed class ActionNotificationForm : Form
     /// </summary>
     public string? MonitorId { get; }
 
+    /// <summary>Where on its monitor the window stands, as it was asked for when it opened.</summary>
+    public string Position { get; }
+
     /// <summary>
     /// The window came to a monitor of another scale (its own was unplugged): everything in it
     /// takes that monitor's scale. The fonts follow by themselves.
@@ -131,12 +176,81 @@ internal sealed class ActionNotificationForm : Form
             Controls[index].Bounds = new Rectangle(Scaled(was.X), Scaled(was.Y), Scaled(was.Width), Scaled(was.Height));
         }
 
-        ClientSize = new Size((int)Math.Round(LogicalWidth * e.DeviceDpiNew / 96.0), Scaled(height));
+        ClientSize = new Size((int)Math.Round(LogicalWidth * _zoom * e.DeviceDpiNew / 96.0), Scaled(height));
         Invalidate();
     }
 
-    /// <summary>The window's distance from the right edge of its monitor.</summary>
-    public int RightEdge => D(16);
+    /// <summary>
+    /// The window is on a monitor it has no room on in its size (its own was unplugged, or the
+    /// taskbar took room): it shrinks to the next smaller size that has room, as a new window
+    /// would open in. The same window with what was typed into it; it never grows back.
+    /// </summary>
+    /// <returns>Whether the window changed its size.</returns>
+    public bool FitInto(Rectangle area)
+    {
+        var changed = false;
+        while (!NotificationSizes.Fits(Size, area, Edge) && NotificationSizes.NextSmaller(_zoom) is { } smaller)
+        {
+            Rescale(smaller / _zoom);
+            _zoom = smaller;
+            ClientSize = new Size(D(LogicalWidth), ClientSize.Height);
+            changed = true;
+        }
+
+        return changed;
+    }
+
+    // Everything in the window, with its letters, this many times its size now. The sizes the
+    // fonts have now are what is multiplied: Windows may have scaled them to the monitor already.
+    private void Rescale(double factor)
+    {
+        int Scaled(int value) => (int)Math.Round(value * factor);
+        Font Sized(Font font, double by)
+        {
+            var sized = new Font(font.FontFamily, (float)(font.Size * by), font.Style, font.Unit);
+            _resized.Add(sized);
+            return sized;
+        }
+
+        // Only once nothing shows it any more.
+        void LetGo(Font replaced)
+        {
+            if (_resized.Remove(replaced))
+            {
+                replaced.Dispose();
+            }
+        }
+
+        var height = ClientSize.Height;
+        var controls = Controls.Cast<Control>().ToList();
+        var bounds = controls.Select(control => control.Bounds).ToList();
+        // Those with a font of their own; the others follow the window's.
+        var own = controls.Where(control => !ReferenceEquals(control.Font, Font)).ToList();
+
+        SuspendLayout();
+        var before = Font;
+        Font = Sized(before, factor);
+        LetGo(before);
+        foreach (var control in own)
+        {
+            before = control.Font;
+            control.Font = Sized(before, factor);
+            LetGo(before);
+        }
+
+        for (var index = 0; index < controls.Count; index++)
+        {
+            var was = bounds[index];
+            controls[index].Bounds = new Rectangle(Scaled(was.X), Scaled(was.Y), Scaled(was.Width), Scaled(was.Height));
+        }
+
+        ClientSize = new Size(Scaled(ClientSize.Width), Scaled(height));
+        ResumeLayout(false);
+        Invalidate();
+    }
+
+    /// <summary>The window's distance from the side edge of its monitor: the same for every size of the window.</summary>
+    public int Edge => (int)Math.Round(16 * DeviceDpi / 96.0);
 
     protected override void OnPaint(PaintEventArgs e)
     {
@@ -157,10 +271,22 @@ internal sealed class ActionNotificationForm : Form
         }
 
         base.Dispose(disposing);
+        if (disposing)
+        {
+            foreach (var font in _resized)
+            {
+                font.Dispose();
+            }
+
+            _resized.Clear();
+        }
     }
 
-    /// <summary>Logical (96 DPI) pixels to the pixels of the screen the window is on.</summary>
-    private int D(int value) => (int)Math.Round(value * DeviceDpi / 96.0);
+    /// <summary>Logical (96 DPI) pixels of the normal window to the pixels of this one, on the screen it is on.</summary>
+    private int D(int value) => (int)Math.Round(value * _zoom * DeviceDpi / 96.0);
+
+    /// <summary>A font size of the normal window in this one. The monitor's scale is not in it: the fonts take that by themselves.</summary>
+    private float Points(float size) => (float)(size * _zoom);
 
     // From the design, not from ClientSize: while the window is being made on a monitor of another
     // scale, that still answers with the width at the primary monitor's scale.
@@ -175,7 +301,7 @@ internal sealed class ActionNotificationForm : Form
             Size = new Size(ContentWidth, D(24)),
             Text = string.IsNullOrWhiteSpace(notification.Title) ? "Home Assistant" : notification.Title.Trim(),
             // Not made from Font: that one is scaled to the monitor already, and would be again.
-            Font = new Font("Segoe UI", 9F, FontStyle.Bold),
+            Font = new Font("Segoe UI", Points(9F), FontStyle.Bold),
             ForeColor = PrimaryTextColor,
             BackColor = BackColor,
             AutoEllipsis = true,
@@ -219,7 +345,7 @@ internal sealed class ActionNotificationForm : Form
         }
 
         var scale = Math.Min((double)ContentWidth / _image.Width, (double)D(220) / _image.Height);
-        scale = Math.Min(scale, 1.0 * DeviceDpi / 96.0);
+        scale = Math.Min(scale, _zoom * DeviceDpi / 96.0);
         var size = new Size(
             Math.Max(1, (int)Math.Round(_image.Width * scale)),
             Math.Max(1, (int)Math.Round(_image.Height * scale)));
@@ -251,7 +377,7 @@ internal sealed class ActionNotificationForm : Form
                     Location = new Point(D(SideMargin), y),
                     Size = new Size(ContentWidth, D(18)),
                     Text = input.Title,
-                    Font = new Font("Segoe UI", 8.5F),
+                    Font = new Font("Segoe UI", Points(8.5F)),
                     ForeColor = SecondaryTextColor,
                     BackColor = BackColor,
                     AutoEllipsis = true,
@@ -368,7 +494,7 @@ internal sealed class ActionNotificationForm : Form
         return button;
     }
 
-    private static void StyleButton(Button button, bool isPrimary)
+    private void StyleButton(Button button, bool isPrimary)
     {
         button.FlatStyle = FlatStyle.Flat;
         button.UseVisualStyleBackColor = false;
@@ -378,7 +504,7 @@ internal sealed class ActionNotificationForm : Form
         button.FlatAppearance.BorderSize = 1;
         button.FlatAppearance.MouseOverBackColor = isPrimary ? ButtonHoverColor : Color.FromArgb(52, 57, 63);
         button.FlatAppearance.MouseDownBackColor = AccentColor;
-        button.Font = new Font("Segoe UI", 9F, isPrimary ? FontStyle.Bold : FontStyle.Regular);
+        button.Font = new Font("Segoe UI", Points(9F), isPrimary ? FontStyle.Bold : FontStyle.Regular);
         button.Cursor = Cursors.Hand;
     }
 

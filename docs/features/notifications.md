@@ -44,7 +44,11 @@ Besides `message` and `title`, the action takes these fields. In the Home Assist
 | `inputs` | Text fields, each with an `id` and a `title` (the hint shown in the empty field). Up to five. What was typed comes back with the pressed button, in `input`, by id. With no button of your own, a *Send* button is added, and its action is `reply`. |
 | `duration` | Seconds on screen, 1 to 60 (default 10). Windows knows two lengths for its own notifications: above 10 it uses the long one, about 25 seconds. |
 | `style` | `toast` or `window`: the [notification style](#notification-style) for this one notification, whatever the setting says. |
-| `monitor` | `primary`, `pointer` or a monitor of the PC: the [monitor](#the-monitor-of-the-own-window) the app's own window opens on, for this one notification (10.14.2+). It goes inside the `data` object of the action. |
+| `monitor` | `primary`, `pointer` or a monitor of the PC: the [monitor](#the-monitor-of-the-own-window) the app's own window opens on, for this one notification (10.14.2+). |
+| `position` | `bottom_right`, `bottom_left`, `top_right`, `top_left` or `center`: [where on its monitor](#the-position-and-the-size-of-the-own-window) the app's own window stands, for this one notification (10.14.2+). |
+| `size` | `normal`, `large` or `extra_large`: [how big](#the-position-and-the-size-of-the-own-window) the app's own window is, for this one notification (10.14.2+). |
+
+`monitor`, `position` and `size` are for the app's own window only: a Windows notification does not follow them. They have an input of their own with the integration 10.14.2 or newer. With an older one they go inside a `data` object of the action.
 
 ```yaml
 action: hass_agent.send_notification
@@ -96,7 +100,7 @@ On a PC with several monitors, **Own window opens on**, below the style, decides
 - **Monitor with the mouse pointer**: the monitor the mouse pointer is on when the notification comes. The window stays there while it is open.
 - **One of the PC's monitors**, by its name and its screen, such as *LG IPS FULLHD (DISPLAY2)*. While it is not connected, the window opens on the primary one; the monitor stays chosen, and the list shows it as *not connected*. A monitor that is connected to another socket is found again by its model, when it is the only one of that model.
 
-A single notification can choose with `monitor`, inside the `data` object of the action:
+A single notification can choose with `monitor`:
 
 ```yaml
 action: hass_agent.send_notification
@@ -106,13 +110,39 @@ data:
   title: Doorbell
   message: "Somebody is at the front door."
   style: window
-  data:
-    monitor: pointer
+  monitor: pointer
 ```
 
 Besides `pointer` and `primary`, `monitor` takes a monitor's own name (`LG IPS FULLHD`), its screen (`DISPLAY2`, as the *Active displays* sensor has it) or just the number of that (`2`). Windows can give the screens other numbers when a monitor comes or goes, so the name is the safer one. When no monitor is called so, the setting decides.
 
 Where a Windows notification appears is up to Windows; this setting does not change it.
+
+### The position and the size of the own window
+
+> From 10.14.2.
+
+**Window position** and **Window size**, below the monitor, decide where on that monitor the app's own window stands and how big it is:
+
+- **Position:** bottom right (the default, as before), bottom left, top right, top left, or the center of the monitor. Several open windows make a pile: upwards from the bottom, downwards from the top and from the center. The piles of two positions do not cover each other while the monitor has room: the later window stands beside the other pile.
+- **Size:** normal (the default, as before), large (one and a half times) or extra large (twice). Everything grows with the window: the text, the picture, the fields and the buttons. A window that has no room on its monitor in the chosen size opens in the next smaller one, and an open window that comes to a monitor with less room (its own was unplugged) shrinks the same way.
+
+A single notification can choose with `position` and `size`:
+
+```yaml
+action: hass_agent.send_notification
+target:
+  entity_id: notify.my_pc_notifications
+data:
+  title: Doorbell
+  message: "Somebody is at the front door."
+  style: window
+  position: center
+  size: large
+```
+
+With a value that is none of those in the table above, the setting decides.
+
+Both are for the app's own window only. How big a Windows notification is and where it stands is up to Windows; these settings do not change it.
 
 **Custom name** (10.10.0+), right below: the name above the Windows notifications and the title of the app's own window, *HASS.Agent .NET10* unless you tick it and write your own, for example to tell several PCs apart. Windows keeps that name in the app's registration, which the app writes again at every start, so the app puts your name back each time. It is one name for all notifications of the PC. Windows keeps the name it read for the app while the app has notifications in the notification centre, so saving a changed name clears the app's notifications from there; the next one shows the new name.
 
