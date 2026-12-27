@@ -40,6 +40,7 @@ internal sealed class SendspinWasapiOutput : IAudioPlayer
 
     private readonly FileLog _log;
     private readonly Func<string?> _deviceName;
+    private readonly Func<AudioFormat?>? _streamFormat;
     private readonly object _gate = new();
     private readonly MMDeviceEnumerator _enumerator = new();
     private readonly MMDeviceNotificationClient? _notifications;
@@ -54,11 +55,16 @@ internal sealed class SendspinWasapiOutput : IAudioPlayer
     private int _rebuildScheduled;
     private System.Threading.Timer? _retry;
 
+    // The stream's format as the log last said it, for the device that is open.
+    private string? _saidFormat;
+
     /// <param name="deviceName">The output to use by its name, or null for the Windows default; read at every (re)build.</param>
-    public SendspinWasapiOutput(FileLog log, Func<string?> deviceName)
+    /// <param name="streamFormat">The format the server announced for the stream, for the log; null while none is known.</param>
+    public SendspinWasapiOutput(FileLog log, Func<string?> deviceName, Func<AudioFormat?>? streamFormat = null)
     {
         _log = log;
         _deviceName = deviceName;
+        _streamFormat = streamFormat;
         _gain = new GainSampleProvider();
         try
         {
@@ -240,6 +246,64 @@ internal sealed class SendspinWasapiOutput : IAudioPlayer
         return ValueTask.CompletedTask;
     }
 
+    /// <summary>
+    /// The server announced a format for the stream. A device that opens after it says the format
+    /// in its own line. One that stays open (the server went from FLAC to PCM, the rate is the
+    /// same) says nothing by itself, so the change gets a line here.
+    /// </summary>
+    public void StreamFormatAnnounced()
+    {
+        lock (_gate)
+        {
+            if (_disposed || _out is null)
+            {
+                return;
+            }
+
+            var format = Describe(_streamFormat?.Invoke());
+            if (format is null || format == _saidFormat)
+            {
+                return;
+            }
+
+            _saidFormat = format;
+            _log.Info($"Sendspin: the stream is now {format}.");
+        }
+    }
+
+    /// <summary>
+    /// A stream's format as the log says it: "flac, 44.1 kHz, 16 bit". The codec as the server named
+    /// it, since it is what the server was set to send; the channels only when they are not two.
+    /// Null for no format, and for one without a codec or a rate.
+    /// </summary>
+    internal static string? Describe(AudioFormat? format)
+    {
+        if (format is null || string.IsNullOrWhiteSpace(format.Codec) || format.SampleRate <= 0)
+        {
+            return null;
+        }
+
+        // Never in the PC's own number format: a Hungarian Windows would write 44,1.
+        var text = FormattableString.Invariant($"{format.Codec.Trim().ToLowerInvariant()}, {format.SampleRate / 1000.0:0.###} kHz");
+        if (format.BitDepth is > 0 and var bits)
+        {
+            text += FormattableString.Invariant($", {bits} bit");
+        }
+
+        return format.Channels switch
+        {
+            2 or <= 0 => text,
+            1 => text + ", mono",
+            var channels => text + FormattableString.Invariant($", {channels} channels")
+        };
+    }
+
+    /// <summary>The line of a device that was opened, with the stream's format when it is known.</summary>
+    internal static string PlayingLine(string device, string? format, string reason) =>
+        format is null
+            ? $"Sendspin: playing to {device} ({reason})."
+            : $"Sendspin: playing to {device}: {format} ({reason}).";
+
     /// <summary>Whether the reflection the latency report relies on still finds NAudio's field; a test watches it across NAudio updates.</summary>
     internal static bool CanReadAudioClient => AudioClientField?.FieldType == typeof(AudioClient);
 
@@ -315,7 +379,8 @@ internal sealed class SendspinWasapiOutput : IAudioPlayer
 
             StopRetry();
             SetDevice(device.ID, device.FriendlyName);
-            _log.Info($"Sendspin: playing to {device.FriendlyName} ({reason}).");
+            _saidFormat = Describe(_streamFormat?.Invoke());
+            _log.Info(PlayingLine(device.FriendlyName, _saidFormat, reason));
         }
         catch (Exception ex)
         {
@@ -374,6 +439,7 @@ internal sealed class SendspinWasapiOutput : IAudioPlayer
     private void DisposeOutput()
     {
         Volatile.Write(ref _probe, null);
+        _saidFormat = null;
         var output = _out;
         _out = null;
         if (output is null)

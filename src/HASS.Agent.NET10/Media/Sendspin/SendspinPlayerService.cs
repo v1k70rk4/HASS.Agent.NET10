@@ -655,6 +655,9 @@ internal sealed class SendspinPlayerService : IAsyncDisposable
         private GroupState? _group;
         private string? _detail;
 
+        // The format of the stream as the server last announced it, for the log.
+        private volatile AudioFormat? _streamFormat;
+
         public Session(SendspinPlayerService owner, Config config)
         {
             _owner = owner;
@@ -715,6 +718,7 @@ internal sealed class SendspinPlayerService : IAsyncDisposable
                 _client.ConnectionStateChanged += OnConnectionStateChanged;
                 _client.GroupStateChanged += OnGroupStateChanged;
                 _client.PairingCompleted += OnPairingCompleted;
+                _client.StreamStartReceived += OnStreamStart;
                 Update(SendspinState.Connecting);
                 _dialed = uri;
                 lock (_loopGate)
@@ -735,6 +739,7 @@ internal sealed class SendspinPlayerService : IAsyncDisposable
             _host.ServerDisconnected += OnServerDisconnected;
             _host.GroupStateChanged += OnGroupStateChanged;
             _host.PairingCompleted += OnPairingCompleted;
+            _host.StreamStartReceived += OnStreamStart;
             try
             {
                 await _host.StartAsync(_cts.Token).ConfigureAwait(false);
@@ -786,6 +791,7 @@ internal sealed class SendspinPlayerService : IAsyncDisposable
                 _host.ServerDisconnected -= OnServerDisconnected;
                 _host.GroupStateChanged -= OnGroupStateChanged;
                 _host.PairingCompleted -= OnPairingCompleted;
+                _host.StreamStartReceived -= OnStreamStart;
                 // Before the dispose, which says "shutdown" to whatever is still connected: after
                 // restart the server connects to the PC again by itself once the listener is back.
                 try { await _host.DisconnectAllAsync(goodbye).ConfigureAwait(false); } catch { }
@@ -797,6 +803,7 @@ internal sealed class SendspinPlayerService : IAsyncDisposable
                 _client.ConnectionStateChanged -= OnConnectionStateChanged;
                 _client.GroupStateChanged -= OnGroupStateChanged;
                 _client.PairingCompleted -= OnPairingCompleted;
+                _client.StreamStartReceived -= OnStreamStart;
                 try { await _client.DisconnectAsync(goodbye).ConfigureAwait(false); } catch { }
                 await _client.DisposeAsync().ConfigureAwait(false);
             }
@@ -818,7 +825,7 @@ internal sealed class SendspinPlayerService : IAsyncDisposable
                 _output.DeviceChanged -= OnDeviceChanged;
             }
 
-            var output = new SendspinWasapiOutput(Log, () => string.IsNullOrWhiteSpace(_owner._settings.SendspinOutputDevice) ? null : _owner._settings.SendspinOutputDevice)
+            var output = new SendspinWasapiOutput(Log, () => string.IsNullOrWhiteSpace(_owner._settings.SendspinOutputDevice) ? null : _owner._settings.SendspinOutputDevice, () => _streamFormat)
             {
                 Duck = _owner._duck
             };
@@ -982,6 +989,18 @@ internal sealed class SendspinPlayerService : IAsyncDisposable
         }
 
         private void OnDeviceChanged(object? sender, EventArgs e) => Publish();
+
+        // Also raised for a stream/start that only tells of artwork: that one has no format.
+        private void OnStreamStart(object? sender, StreamStartPayload start)
+        {
+            if (start.Format is not { } format)
+            {
+                return;
+            }
+
+            _streamFormat = format;
+            _output?.StreamFormatAnnounced();
+        }
 
         private void Update(SendspinState link)
         {

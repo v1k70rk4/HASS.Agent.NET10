@@ -532,6 +532,93 @@ public class SendspinTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData("pcm", 48000, 2, 16, "pcm, 48 kHz, 16 bit")]
+    [InlineData("FLAC", 44100, 2, 24, "flac, 44.1 kHz, 24 bit")]
+    [InlineData("flac", 88200, 2, 24, "flac, 88.2 kHz, 24 bit")]
+    [InlineData("opus", 48000, 2, null, "opus, 48 kHz")]
+    [InlineData("pcm", 22050, 1, 16, "pcm, 22.05 kHz, 16 bit, mono")]
+    [InlineData("flac", 48000, 6, 24, "flac, 48 kHz, 24 bit, 6 channels")]
+    // Nothing to say without a codec or a rate.
+    [InlineData("", 48000, 2, 16, null)]
+    [InlineData("pcm", 0, 2, 16, null)]
+    public void A_stream_format_is_said_as_codec_rate_and_depth(string codec, int rate, int channels, int? bits, string? said)
+    {
+        var format = new Sendspin.SDK.Models.AudioFormat { Codec = codec, SampleRate = rate, Channels = channels, BitDepth = bits };
+
+        Assert.Equal(said, SendspinWasapiOutput.Describe(format));
+    }
+
+    [Fact]
+    public void A_stream_format_is_written_the_same_on_a_Hungarian_Windows()
+    {
+        var culture = System.Globalization.CultureInfo.CurrentCulture;
+        try
+        {
+            // Its decimal sign is a comma: the log must not say 44,1 kHz.
+            System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.GetCultureInfo("hu-HU");
+            var format = new Sendspin.SDK.Models.AudioFormat { Codec = "flac", SampleRate = 44100, Channels = 2, BitDepth = 16 };
+
+            Assert.Equal("flac, 44.1 kHz, 16 bit", SendspinWasapiOutput.Describe(format));
+            Assert.Null(SendspinWasapiOutput.Describe(null));
+        }
+        finally
+        {
+            System.Globalization.CultureInfo.CurrentCulture = culture;
+        }
+    }
+
+    [Fact]
+    public void The_line_of_an_opened_device_has_the_format_when_it_is_known()
+    {
+        Assert.Equal(
+            "Sendspin: playing to SAMSUNG (NVIDIA High Definition Audio): pcm, 48 kHz, 16 bit (new stream).",
+            SendspinWasapiOutput.PlayingLine("SAMSUNG (NVIDIA High Definition Audio)", "pcm, 48 kHz, 16 bit", "new stream"));
+        Assert.Equal(
+            "Sendspin: playing to SAMSUNG (NVIDIA High Definition Audio) (new stream).",
+            SendspinWasapiOutput.PlayingLine("SAMSUNG (NVIDIA High Definition Audio)", null, "new stream"));
+    }
+
+    [Fact]
+    public async Task A_format_that_changes_while_the_device_stays_open_gets_a_line_once()
+    {
+        Assert.SkipUnless(HasDefaultOutput(), "This PC has no audio output device.");
+
+        var file = Path.Combine(Path.GetTempPath(), $"hass-agent-format-{Guid.NewGuid():N}.log");
+        using var log = new FileLog(file);
+        var announced = new Sendspin.SDK.Models.AudioFormat { Codec = "flac", SampleRate = 48000, Channels = 2, BitDepth = 24 };
+        var source = new CountingSource { Silent = true };
+        var output = new SendspinWasapiOutput(log, () => null, () => announced);
+        try
+        {
+            // No device yet: the format waits for the device's own line.
+            output.StreamFormatAnnounced();
+
+            await output.InitializeAsync(source.Format, CancellationToken.None);
+            output.SetSampleSource(source);
+            Assert.NotNull(output.CurrentDeviceName);
+
+            // The same format again says nothing, another codec does, once.
+            output.StreamFormatAnnounced();
+            announced = new Sendspin.SDK.Models.AudioFormat { Codec = "pcm", SampleRate = 48000, Channels = 2, BitDepth = 24 };
+            output.StreamFormatAnnounced();
+            output.StreamFormatAnnounced();
+
+            var lines = File.ReadAllLines(file).Select(line => line[line.IndexOf("Sendspin:", StringComparison.Ordinal)..]).ToArray();
+            Assert.Equal(
+                [
+                    $"Sendspin: playing to {output.CurrentDeviceName}: flac, 48 kHz, 24 bit (new stream).",
+                    "Sendspin: the stream is now pcm, 48 kHz, 24 bit."
+                ],
+                lines);
+        }
+        finally
+        {
+            await output.DisposeAsync();
+            File.Delete(file);
+        }
+    }
+
     private static bool HasDefaultOutput()
     {
         try
