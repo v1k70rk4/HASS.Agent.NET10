@@ -251,6 +251,11 @@ internal static class Program
         using var trayContext = new TrayApplicationContext(settings, paths, log, kiosk);
         using var monitorPowerStateService = new MonitorPowerStateService();
         using var sessionPowerWatcher = new SessionPowerWatcher();
+        using var userActivityMonitor = new UserActivityMonitor(log, () =>
+            settings.BuiltInSensors.Any(sensor => sensor.Key == "idle_time_seconds" && sensor.TrayApp) ||
+            settings.CustomSensors.Any(sensor => sensor.Enabled && sensor.TrayApp && sensor.IsBuiltInAttribute &&
+                (sensor.Parameter == "idle_time_seconds" ||
+                 sensor.Parameter.StartsWith("idle_time_seconds.", StringComparison.OrdinalIgnoreCase))));
         // The settings are asked at every read: a device chosen in the window applies on Save.
         // The choice is one object, so a read never sees the name of one save with the id of another.
         using var audioEndpointService = new AudioEndpointService(log, () => settings.VolumeDevice);
@@ -260,7 +265,8 @@ internal static class Program
         var sendspinPlayer = new SendspinPlayerService(settings, log, paths.SettingsFile);
         mediaSessionService.AnnouncementActiveChanged += (_, active) => sendspinPlayer.SetAnnouncementActive(active);
         trayContext.SendspinPlayer = sendspinPlayer;
-        using var systemMetricsService = new SystemMetricsService(log, monitorPowerStateService, audioEndpointService);
+        using var systemMetricsService = new SystemMetricsService(log, monitorPowerStateService, audioEndpointService,
+            userActivityMonitor: userActivityMonitor);
         using var systemCommandService = new SystemCommandService(log, audioEndpointService);
         using var mqttService = new MqttCompanionService(
             settings,

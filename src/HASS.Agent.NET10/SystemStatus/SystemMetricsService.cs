@@ -69,6 +69,7 @@ internal sealed class SystemMetricsService : IDisposable
     private readonly MonitorPowerStateService? _monitorPowerStateService;
     private readonly CameraActivityMonitor? _cameraActivityMonitor;
     private readonly bool _includeInteractiveMetrics;
+    private readonly UserActivityMonitor? _userActivityMonitor;
     private ulong? _lastIdleTime;
     private ulong? _lastKernelTime;
     private ulong? _lastUserTime;
@@ -122,7 +123,8 @@ internal sealed class SystemMetricsService : IDisposable
         FileLog log,
         MonitorPowerStateService? monitorPowerStateService,
         AudioEndpointService? audioEndpointService = null,
-        bool includeInteractiveMetrics = true)
+        bool includeInteractiveMetrics = true,
+        UserActivityMonitor? userActivityMonitor = null)
     {
         // The audio service is owned by the caller (it pushes change events), so
         // it is injected rather than created/disposed here.
@@ -130,6 +132,7 @@ internal sealed class SystemMetricsService : IDisposable
         _audioEndpointService = audioEndpointService;
         _monitorPowerStateService = monitorPowerStateService;
         _includeInteractiveMetrics = includeInteractiveMetrics;
+        _userActivityMonitor = includeInteractiveMetrics ? userActivityMonitor : null;
 
         // Starts on the first read of the Camera in use sensor, not here.
         _cameraActivityMonitor = includeInteractiveMetrics ? new CameraActivityMonitor(log) : null;
@@ -916,7 +919,7 @@ internal sealed class SystemMetricsService : IDisposable
         }
     }
 
-    private static long? ReadIdleTimeSeconds()
+    private long? ReadIdleTimeSeconds()
     {
         var input = new LastInputInfo
         {
@@ -929,7 +932,8 @@ internal sealed class SystemMetricsService : IDisposable
         }
 
         var idleMilliseconds = Environment.TickCount64 - input.Time;
-        return Math.Max(0, idleMilliseconds / 1000);
+        var windowsIdleSeconds = Math.Max(0, idleMilliseconds / 1000);
+        return _userActivityMonitor?.ReadIdleSeconds(windowsIdleSeconds) ?? windowsIdleSeconds;
     }
 
     // The user's session: the console's when someone is signed in at the screen. On a PC used
