@@ -15,6 +15,12 @@ internal sealed class AudioEndpointService : IDisposable
 {
     private readonly FileLog _log;
     private readonly Func<AudioDeviceChoice?>? _volumeDevice;
+    private readonly Func<IReadOnlyList<AudioLevelDevice>>? _levelDevices;
+    // The devices chosen for Home Assistant that are there, kept open by their chosen id: an open
+    // device is what tells of a change of its volume.
+    private readonly Dictionary<string, MMDevice> _followedLevels = new(StringComparer.OrdinalIgnoreCase);
+    // Those whose read failed, said once each until it works again.
+    private readonly HashSet<string> _failedLevels = new(StringComparer.OrdinalIgnoreCase);
     private readonly MMDeviceEnumerator _enumerator;
     private readonly MMDeviceNotificationClient? _notifications;
     private MMDevice? _renderDevice;
@@ -42,10 +48,15 @@ internal sealed class AudioEndpointService : IDisposable
     /// The output device whose volume and mute are read and set, or null (also as its answer) for
     /// the Windows default. Asked at every read, so a change in the settings applies by itself.
     /// </param>
-    public AudioEndpointService(FileLog log, Func<AudioDeviceChoice?>? volumeDevice = null)
+    /// <param name="levelDevices">
+    /// The outputs and microphones whose volume and mute Home Assistant has entities for. Asked at
+    /// every read, as the volume device is.
+    /// </param>
+    public AudioEndpointService(FileLog log, Func<AudioDeviceChoice?>? volumeDevice = null, Func<IReadOnlyList<AudioLevelDevice>>? levelDevices = null)
     {
         _log = log;
         _volumeDevice = volumeDevice;
+        _levelDevices = levelDevices;
         _enumerator = new MMDeviceEnumerator();
 
         try
@@ -703,7 +714,7 @@ internal sealed class AudioEndpointService : IDisposable
     /// <summary>
     /// The chosen output as an open device, or null while it is not there. The caller disposes it.
     /// </summary>
-    internal static MMDevice? FindOutput(MMDeviceEnumerator enumerator, AudioDeviceChoice choice)
+    internal static MMDevice? FindOutput(MMDeviceEnumerator enumerator, AudioDeviceChoice choice, DataFlow flow = DataFlow.Render)
     {
         List<MMDevice>? listed = null;
         MMDevice? chosen = null;
@@ -711,8 +722,8 @@ internal sealed class AudioEndpointService : IDisposable
         {
             chosen = Pick(
                 choice,
-                id => OutputById(enumerator, id),
-                () => listed = enumerator.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active).ToList(),
+                id => OutputById(enumerator, id, flow),
+                () => listed = enumerator.EnumerateAudioEndPoints(flow, DeviceState.Active).ToList(),
                 TryGetFriendlyName);
             return chosen;
         }
@@ -747,7 +758,7 @@ internal sealed class AudioEndpointService : IDisposable
 
     // One call to Windows, which is all the usual read takes. Any other failure than "no such
     // id" is not taken for one: the caller reports it, and no other device is tried.
-    private static (bool Known, MMDevice? Active) OutputById(MMDeviceEnumerator enumerator, string id)
+    private static (bool Known, MMDevice? Active) OutputById(MMDeviceEnumerator enumerator, string id, DataFlow flow = DataFlow.Render)
     {
         MMDevice device;
         try
@@ -759,7 +770,7 @@ internal sealed class AudioEndpointService : IDisposable
             return (false, null);
         }
 
-        if (device.DataFlow == DataFlow.Render && device.State == DeviceState.Active)
+        if (device.DataFlow == flow && device.State == DeviceState.Active)
         {
             return (true, device);
         }
@@ -970,7 +981,19 @@ internal sealed class AudioEndpointService : IDisposable
     // is handed on.
     private void OnDevicesChanged(string? deviceId)
     {
-        if (_disposed || VolumeFollowsDefault)
+        if (_disposed)
+        {
+            return;
+        }
+
+        // One of the devices chosen for Home Assistant came or went: the next read, which this
+        // asks for, finds it or leaves it out. Nothing of Windows is touched here.
+        if (LevelDevices().Any(device => string.Equals(device.Id, deviceId, StringComparison.OrdinalIgnoreCase)))
+        {
+            Task.Run(() => StateChanged?.Invoke(this, EventArgs.Empty));
+        }
+
+        if (VolumeFollowsDefault)
         {
             return;
         }
@@ -1004,6 +1027,175 @@ internal sealed class AudioEndpointService : IDisposable
         return followed is null || string.Equals(deviceId, followed, StringComparison.OrdinalIgnoreCase);
     }
 
+    private IReadOnlyList<AudioLevelDevice> LevelDevices() => _levelDevices?.Invoke() ?? [];
+
+    /// <summary>
+    /// The volume and mute of the devices chosen for Home Assistant that are there now, each under
+    /// the id it was chosen by. Null when none is chosen.
+    /// </summary>
+    public IReadOnlyList<AudioDeviceLevel>? GetDeviceLevels()
+    {
+        var chosen = LevelDevices();
+        lock (_gate)
+        {
+            if (_disposed)
+            {
+                return null;
+            }
+
+            // A device that is no longer chosen is let go of.
+            foreach (var id in _followedLevels.Keys.Where(id => AudioLevelDevices.Chosen(chosen, id) is null).ToList())
+            {
+                StopFollowingLevel(id);
+            }
+
+            if (chosen.Count == 0)
+            {
+                return null;
+            }
+
+            var levels = new List<AudioDeviceLevel>(chosen.Count);
+            foreach (var device in chosen)
+            {
+                try
+                {
+                    if (FollowLevel(device) is { } open)
+                    {
+                        var volume = open.AudioEndpointVolume;
+                        levels.Add(new AudioDeviceLevel(device.Id, (int)Math.Round(volume.MasterVolumeLevelScalar * 100, 0), volume.Mute));
+                        _failedLevels.Remove(device.Id);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    // Gone in the middle of the read, mostly: it is looked for again at the next one.
+                    StopFollowingLevel(device.Id);
+                    if (_failedLevels.Add(device.Id))
+                    {
+                        _log.Debug($"Unable to read the volume of {device.Name}: {ex.Message}");
+                    }
+                }
+            }
+
+            return levels;
+        }
+    }
+
+    /// <summary>Sets the volume of one of the devices chosen for Home Assistant. False when it is not one of them, or not there.</summary>
+    public bool SetDeviceVolume(string id, int volume) =>
+        ChangeLevel(id, device => device.AudioEndpointVolume.MasterVolumeLevelScalar = Math.Clamp(volume, 0, 100) / 100f);
+
+    /// <summary>Mutes or unmutes one of the devices chosen for Home Assistant. False when it is not one of them, or not there.</summary>
+    public bool SetDeviceMuted(string id, bool muted) =>
+        ChangeLevel(id, device => device.AudioEndpointVolume.Mute = muted);
+
+    private bool ChangeLevel(string id, Action<MMDevice> change)
+    {
+        if (AudioLevelDevices.Chosen(LevelDevices(), id) is not { } device)
+        {
+            return false;
+        }
+
+        lock (_gate)
+        {
+            if (_disposed)
+            {
+                return false;
+            }
+
+            try
+            {
+                if (FollowLevel(device) is not { } open)
+                {
+                    return false;
+                }
+
+                change(open);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                StopFollowingLevel(device.Id);
+                _log.Warning($"Unable to set the volume of {device.Name}: {ex.Message}");
+                return false;
+            }
+        }
+    }
+
+    // Caller holds _gate. The chosen device, open and telling of its changes, or null while it
+    // is not there.
+    private MMDevice? FollowLevel(AudioLevelDevice device)
+    {
+        if (_followedLevels.TryGetValue(device.Id, out var held))
+        {
+            if (held.State == DeviceState.Active)
+            {
+                return held;
+            }
+
+            StopFollowingLevel(device.Id);
+        }
+
+        // By its id alone: a device of the same name is another device, and was not chosen.
+        var (_, open) = OutputById(_enumerator, device.Id, device.IsInput ? DataFlow.Capture : DataFlow.Render);
+        if (open is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            VolumeNotificationsOf(open).OnVolumeNotification += OnVolumeNotification;
+        }
+        catch
+        {
+            open.Dispose();
+            throw;
+        }
+
+        _followedLevels[device.Id] = open;
+        return open;
+    }
+
+    // Caller holds _gate.
+    private void StopFollowingLevel(string id)
+    {
+        if (!_followedLevels.Remove(id, out var held))
+        {
+            return;
+        }
+
+        try
+        {
+            held.AudioEndpointVolume.OnVolumeNotification -= OnVolumeNotification;
+        }
+        catch
+        {
+            // The device may already be gone.
+        }
+
+        try { held.Dispose(); } catch { }
+    }
+
+    /// <summary>The outputs or the microphones that are there now, for the settings window. With a list of its own: the window does not wait for a read.</summary>
+    public static IReadOnlyList<AudioEndpoint> ListEndpoints(bool inputs)
+    {
+        using var enumerator = new MMDeviceEnumerator();
+        var endpoints = new List<AudioEndpoint>();
+        foreach (var device in enumerator.EnumerateAudioEndPoints(inputs ? DataFlow.Capture : DataFlow.Render, DeviceState.Active))
+        {
+            using (device)
+            {
+                if (TryGetFriendlyName(device) is { Length: > 0 } name)
+                {
+                    endpoints.Add(new AudioEndpoint(device.ID, name));
+                }
+            }
+        }
+
+        return endpoints;
+    }
+
     // Caller must hold _gate. Uses the shared enumerator instead of creating a new
     // COM enumerator on every call, reducing COM churn during device changes.
     private MMDevice GetDefaultDevice(DataFlow dataFlow)
@@ -1022,6 +1214,10 @@ internal sealed class AudioEndpointService : IDisposable
 
             _disposed = true;
             UnsubscribeRenderDevice();
+            foreach (var id in _followedLevels.Keys.ToList())
+            {
+                StopFollowingLevel(id);
+            }
 
             try { _notifications?.Dispose(); } catch { }
             try { _enumerator.Dispose(); } catch { }

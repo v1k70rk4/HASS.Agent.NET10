@@ -94,6 +94,24 @@ public sealed class SettingsSaveTests : IDisposable
     }
 
     [Fact]
+    public void The_devices_chosen_for_home_assistant_are_saved_and_read_back_as_chosen()
+    {
+        var speakers = new AudioLevelDevice("{0.0.0.00000000}.{aaaa}", "Speakers (USB Audio)", AudioLevelDevice.Output);
+        var microphone = new AudioLevelDevice("{0.0.1.00000000}.{bbbb}", "Microphone (USB Audio)", AudioLevelDevice.Input);
+        SettingsStore.Save(_paths, new CompanionSettings { DeviceName = "pc", AudioLevelDevices = [speakers, microphone] });
+
+        Assert.Equal([speakers, microphone], InFile().AudioLevelDevices);
+        Assert.Contains("\"audioLevelDevices\"", File.ReadAllText(_paths.SettingsFile));
+        Assert.Contains("\"kind\": \"input\"", File.ReadAllText(_paths.SettingsFile));
+
+        // Another app's save of something else keeps them whole.
+        var other = SettingsStore.LoadOrCreate(_paths, _log);
+        other.DeviceName = "desk";
+        SettingsStore.Save(_paths, other);
+        Assert.Equal([speakers, microphone], InFile().AudioLevelDevices);
+    }
+
+    [Fact]
     public void A_setting_changed_here_is_saved_over_the_other_apps_value()
     {
         SettingsStore.Save(_paths, new CompanionSettings { DeviceName = "pc", MqttHost = "old.local" });

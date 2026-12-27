@@ -113,6 +113,7 @@ internal sealed class SystemMetricsService : IDisposable
     private IReadOnlyList<string>? _lastMicrophoneApps;
     private int? _lastDisplayBrightness;
     private IReadOnlyList<string>? _audioOutputDevices;
+    private IReadOnlyList<Media.AudioDeviceLevel>? _audioDeviceLevels;
     private IReadOnlyList<AudioEndpointService.AudioSessionInfo>? _audioSessions;
     private string? _audioInputDevice;
     private IReadOnlyList<string>? _audioInputDevices;
@@ -313,6 +314,10 @@ internal sealed class SystemMetricsService : IDisposable
         // The device lists behind the integration's audio selects; only for a sensor that is on.
         if (_includeInteractiveMetrics)
         {
+            // The devices chosen for Home Assistant are no sensor with a profile: they are read
+            // every time, a push included, since a change of their volume is what pushes.
+            _audioDeviceLevels = Safe(() => _audioEndpointService?.GetDeviceLevels(), _audioDeviceLevels);
+
             // Three separate reads, each on its own sensor's profile.
             _audioSessions = !Wanted("audio_sessions") ? null : Due("audio_sessions") ? Safe(() => _audioEndpointService?.GetSessions(), _audioSessions) : _audioSessions;
             _audioOutputDevices = !Wanted("audio_output_device") ? null : Due("audio_output_device") ? Safe(() => _audioEndpointService?.GetOutputDeviceNames(), _audioOutputDevices) : _audioOutputDevices;
@@ -463,7 +468,10 @@ internal sealed class SystemMetricsService : IDisposable
             BootTime: Shown("boot_time") ? (updateStartup ? Safe(ReadBootTime, previous?.BootTime ?? ReadBootTimeFromTicks()) : previous!.BootTime) : previous!.BootTime,
             CustomSensors: Safe(() => ReadCustomSensors(customSensors ?? [], serviceRole, attributes, profiles, previous?.CustomSensors ?? [], pushOnly), previous?.CustomSensors ?? []),
             Attributes: shownAttributes,
-            UpdatedAt: DateTimeOffset.UtcNow);
+            UpdatedAt: DateTimeOffset.UtcNow)
+        {
+            AudioDeviceLevels = _includeInteractiveMetrics ? _audioDeviceLevels : null
+        };
 
         _lastMessage = message;
         return message;
@@ -2857,6 +2865,13 @@ internal sealed record SystemMetricsMessage(
     // before 10.9.2-beta.5 (BuiltInSensorCatalog.RenamedKeys); a newer one reads the new keys.
     [JsonPropertyName("memory_available_mb")]
     public long MemoryAvailableMbLegacy => MemoryAvailableMb;
+
+    /// <summary>
+    /// The volume and mute of the audio devices chosen for Home Assistant that are there now;
+    /// null (left out) when none is chosen, and from the service, which has no audio.
+    /// </summary>
+    [JsonPropertyName("audio_device_levels")]
+    public IReadOnlyList<Media.AudioDeviceLevel>? AudioDeviceLevels { get; init; }
 
     [JsonPropertyName("system_drive_free_gb")]
     public double SystemDriveFreeGbLegacy => SystemDriveFreeGb;

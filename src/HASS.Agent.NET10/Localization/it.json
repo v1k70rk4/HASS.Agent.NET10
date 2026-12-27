@@ -21,7 +21,11 @@
       "Cap.NotificationSize",
       "Cap.NotificationSizeNormal",
       "Cap.NotificationSizeLarge",
-      "Cap.NotificationSizeExtraLarge"
+      "Cap.NotificationSizeExtraLarge",
+      "Mp.LevelDevices",
+      "Mp.LevelDevicesHelp",
+      "Mp.LevelOutput",
+      "Mp.LevelInput"
     ]
   },
   "strings": {
@@ -216,6 +220,10 @@
     "Mp.VolumeDevice": "Dispositivo del volume",
     "Mp.VolumeDeviceHint": "L'uscita di cui il lettore multimediale imposta il volume e l'audio disattivato. Anche i sensori Volume e Audio disattivato e i comandi del volume la seguono. Un annuncio viene riprodotto sull'uscita predefinita di Windows, qualunque sia la scelta qui.",
     "Mp.VolumeDeviceAway": "(non collegato)",
+    "Mp.LevelDevices": "Volume e muto in Home Assistant",
+    "Mp.LevelDevicesHelp": "Ogni dispositivo spuntato qui riceve in Home Assistant una propria entità per il volume e una per il muto, che sia il dispositivo predefinito o no. Funzionano con i sensori di sistema dell'app nella barra e richiedono l'integrazione 10.14.2 o successiva.",
+    "Mp.LevelOutput": "Uscita: {0}",
+    "Mp.LevelInput": "Microfono: {0}",
     "Mp.Announcements": "Annunci",
     "Mp.AnnouncementsHelp": "Un'azione play_media inviata con announce (TTS, il suono di un campanello) deve essere sentita, anche su un PC con l'audio disattivato.",
     "Mp.AnnounceVolume": "Riattiva l'audio e imposta il volume per un annuncio, poi ripristinalo",

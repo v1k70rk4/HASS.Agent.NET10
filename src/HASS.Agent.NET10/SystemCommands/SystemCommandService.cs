@@ -407,6 +407,10 @@ internal sealed class SystemCommandService : IDisposable
     /// <summary>Sets an app's volume and/or mute in the volume mixer. False when the app plays nothing.</summary>
     public bool SetAppVolume(string app, int? volume, bool? muted) => _audioEndpointService.SetSessionVolume(app, volume, muted);
 
+    public bool SetDeviceVolume(string id, int volume) => _audioEndpointService.SetDeviceVolume(id, volume);
+
+    public bool SetDeviceMuted(string id, bool muted) => _audioEndpointService.SetDeviceMuted(id, muted);
+
     private void TurnMonitorOff()
     {
         _ = SendMessageTimeout(

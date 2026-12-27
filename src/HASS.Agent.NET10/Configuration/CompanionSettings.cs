@@ -300,6 +300,12 @@ internal sealed class CompanionSettings
     public AudioDeviceChoice? VolumeDevice { get; set; }
 
     /// <summary>
+    /// The outputs and microphones whose volume and mute Home Assistant gets entities of their own
+    /// for (<see cref="Media.AudioLevelDevices"/>). None by default: a PC can have a dozen.
+    /// </summary>
+    public List<AudioLevelDevice> AudioLevelDevices { get; set; } = [];
+
+    /// <summary>
     /// An announcement from Home Assistant (play_media with announce) is heard: the PC is unmuted and set
     /// to <see cref="AnnouncementVolume"/> while it plays, then the volume and the mute go back to what they were.
     /// </summary>
@@ -553,7 +559,9 @@ internal sealed class CompanionSettings
         CustomCommands = NormalizeCustomCommands(CustomCommands);
         Hotkeys = NormalizeHotkeys(Hotkeys);
         BuiltInSensors = NormalizeBuiltInSensors(BuiltInSensors);
-        MqttButtonsEnabled = TrayAppCommands.Count > 0 || CustomCommands.Any(command => command.Enabled);
+        AudioLevelDevices = Media.AudioLevelDevices.Normalize(AudioLevelDevices);
+        // The volume of a chosen audio device is set by a command too.
+        MqttButtonsEnabled = TrayAppCommands.Count > 0 || CustomCommands.Any(command => command.Enabled) || AudioLevelDevices.Count > 0;
     }
 
     private static string NormalizeText(string value, string fallback)

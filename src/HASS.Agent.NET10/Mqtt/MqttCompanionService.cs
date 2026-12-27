@@ -146,6 +146,7 @@ internal sealed class MqttCompanionService : IDisposable
     private bool _subscribedNotifications;
     private bool _subscribedMediaPlayer;
     private bool _subscribedButtons;
+    private bool _startedSystemSensors;
 
     public MqttCompanionService(
         CompanionSettings settings,
@@ -236,10 +237,36 @@ internal sealed class MqttCompanionService : IDisposable
             || _connectedHaApiEnabled != _settings.HaApiEnabled
             || _connectedHaApiUrl != _settings.HaApiUrl
             || _connectedHaApiToken != _settings.GetHaApiToken()
-            || _subscribedNotifications != _settings.MqttNotificationsEnabled
-            || _subscribedMediaPlayer != _settings.MqttMediaPlayerEnabled
-            || _subscribedButtons != _settings.MqttButtonsEnabled;
+            || !StartedAsTheSettingsAsk(
+                _subscribedNotifications,
+                _subscribedMediaPlayer,
+                _subscribedButtons,
+                _startedSystemSensors,
+                _settings,
+                SystemSensorsWanted());
     }
+
+    /// <summary>
+    /// What a connection listens to, and whether the sensors go out on it, is decided when it
+    /// is made. A save that changes one of those needs the connection made again: telling
+    /// Home Assistant of it alone would announce sensors (and the volume and mute of the
+    /// chosen audio devices, which go with them) that never send a value.
+    /// </summary>
+    internal static bool StartedAsTheSettingsAsk(
+        bool notifications,
+        bool mediaPlayer,
+        bool buttons,
+        bool systemSensors,
+        CompanionSettings settings,
+        bool systemSensorsWanted)
+    {
+        return notifications == settings.MqttNotificationsEnabled
+            && mediaPlayer == settings.MqttMediaPlayerEnabled
+            && buttons == settings.MqttButtonsEnabled
+            && systemSensors == systemSensorsWanted;
+    }
+
+    private bool SystemSensorsWanted() => ShouldPublishSystemSensors() && _systemMetricsService is not null;
 
     public async Task PublishNotificationActionAsync(string action, IReadOnlyDictionary<string, string>? input = null)
     {
@@ -1381,6 +1408,7 @@ internal sealed class MqttCompanionService : IDisposable
                 _subscribedNotifications = _settings.MqttNotificationsEnabled;
                 _subscribedMediaPlayer = _settings.MqttMediaPlayerEnabled;
                 _subscribedButtons = _settings.MqttButtonsEnabled;
+                _startedSystemSensors = SystemSensorsWanted();
 
                 connectionCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 
@@ -1397,7 +1425,7 @@ internal sealed class MqttCompanionService : IDisposable
                         connectionCts.Token));
                 }
 
-                if (ShouldPublishSystemSensors() && _systemMetricsService is not null)
+                if (_startedSystemSensors)
                 {
                     systemSensorsTask = RunSensorLoop(PublishSystemSensorsLoopAsync, connectionCts.Token);
                 }
@@ -1731,7 +1759,8 @@ internal sealed class MqttCompanionService : IDisposable
             systemSensorsEnabled ? BuildCustomSensorDescriptors(serviceRole: false) : [],
             systemSensorsEnabled ? BuildStandardSensorDescriptors(serviceRole: false) : [],
             buttonsEnabled ? BuildCustomCommandDescriptors(serviceRole: false) : [],
-            BuildHotkeyDescriptors());
+            BuildHotkeyDescriptors(),
+            AudioDevicesFor(_settings, systemSensorsEnabled));
 
         await _haWs!.PublishDeviceDiscoveryAsync(new
         {
@@ -2143,7 +2172,8 @@ internal sealed class MqttCompanionService : IDisposable
                 systemSensorsEnabled ? BuildCustomSensorDescriptors(serviceRole: false) : [],
                 systemSensorsEnabled ? BuildStandardSensorDescriptors(serviceRole: false) : [],
                 buttonsEnabled ? BuildCustomCommandDescriptors(serviceRole: false) : [],
-                BuildHotkeyDescriptors());
+                BuildHotkeyDescriptors(),
+                AudioDevicesFor(_settings, systemSensorsEnabled));
 
         await PublishJsonAsync(
             $"hass.agent/devices/{TopicId}",
@@ -2922,6 +2952,13 @@ internal sealed class MqttCompanionService : IDisposable
                 return;
             }
 
+            // The volume and mute entities of the audio devices chosen for Home Assistant.
+            if (commandName is "set_device_volume" or "set_device_mute")
+            {
+                HandleDeviceLevelCommand(commandName, command, serviceRole, transport);
+                return;
+            }
+
             var customCommand = FindCustomCommand(commandName, serviceRole);
             if (customCommand is not null)
             {
@@ -3059,6 +3096,27 @@ internal sealed class MqttCompanionService : IDisposable
         && !askedOnRun.IsCancellationRequested
         && ReferenceEquals(askedOnRun, runNow)
         && (askedOnHaApi is null || ReferenceEquals(askedOnHaApi, haApiNow));
+
+    // The volume and the mute of an audio device chosen for Home Assistant.
+    private void HandleDeviceLevelCommand(string commandName, SystemCommandMessage command, bool serviceRole, string transport)
+    {
+        var device = DeviceOfCommand(_settings, serviceRole, command.Text);
+        if (device is null)
+        {
+            _log.Warning($"{commandName} received over {transport} for an audio device that is not chosen for Home Assistant in the tray app.");
+            return;
+        }
+
+        var done = commandName == "set_device_volume"
+            ? command.Value is { } volume && _systemCommandService.SetDeviceVolume(device.Id, volume)
+            : command.Muted is { } muted && _systemCommandService.SetDeviceMuted(device.Id, muted);
+        if (!done)
+        {
+            _log.Warning($"{commandName}: '{device.Name}' is not connected, or the command carried no value.");
+        }
+
+        TriggerPushUpdate();
+    }
 
     // The hass_agent.set_app_volume service: belongs to the audio sessions sensor.
     private void HandleAppVolumeCommand(SystemCommandMessage command, bool serviceRole, string transport)
@@ -3203,6 +3261,25 @@ internal sealed class MqttCompanionService : IDisposable
         return message.RestartCancel
             ? "restart_cancel"
             : message.Command?.Trim().ToLowerInvariant();
+    }
+
+    // The audio devices chosen for a volume and a mute entity of their own. Their values go with
+    // the tray app's sensors, so they are told of only while those are on.
+    internal static IReadOnlyList<Media.AudioDeviceDescriptor> AudioDevicesFor(CompanionSettings settings, bool systemSensorsEnabled)
+    {
+        return systemSensorsEnabled
+            ? settings.AudioLevelDevices
+                .Select(device => new Media.AudioDeviceDescriptor(device.Id, device.Name, device.Kind))
+                .ToList()
+            : [];
+    }
+
+    // The device a set_device_volume or set_device_mute command is for. Only the tray app sets
+    // one, and only a device that is chosen in the settings: the id in the command picks one of
+    // those, it does not name a device of the PC.
+    internal static Media.AudioLevelDevice? DeviceOfCommand(CompanionSettings settings, bool serviceRole, string? id)
+    {
+        return serviceRole ? null : Media.AudioLevelDevices.Chosen(settings.AudioLevelDevices, id);
     }
 
     private IReadOnlyList<HotkeyDescriptor> BuildHotkeyDescriptors()

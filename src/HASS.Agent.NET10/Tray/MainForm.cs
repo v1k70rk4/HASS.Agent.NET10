@@ -111,6 +111,9 @@ internal sealed class MainForm : Form
     private readonly CheckBox _capMedia = new();
     private readonly CheckBox _mediaCoverArt = new();
     private readonly ComboBox _volumeDevice = new() { DropDownStyle = ComboBoxStyle.DropDownList };
+    private readonly CheckedListBox _levelDevices = new() { CheckOnClick = true, IntegralHeight = false, BorderStyle = BorderStyle.FixedSingle };
+    // The rows of that list, in its order: what a ticked row saves.
+    private List<AudioLevelDevices.Row> _levelRows = [];
     private readonly CheckBox _announceVolumeEnabled = new();
     private readonly NumericUpDown _announceVolume = new() { Minimum = 1, Maximum = 100, Increment = 5 };
     private readonly CheckBox _announcePausesMedia = new();
@@ -1471,7 +1474,26 @@ internal sealed class MainForm : Form
         card1.Controls.Add(volumeHint);
         FollowCardWidth(card1, volumeHint);
 
-        var card2 = MakeCard(page, 28, 306, 600, 190, S("Mp.Announcements"));
+        // The outputs and microphones that get a volume and a mute entity of their own.
+        var levels = MakeCard(page, 28, 306, 600, 270, S("Mp.LevelDevices"));
+        // Three lines of 8.5 pt text in the longer translations at the design width.
+        var levelsHelp = new Label
+        {
+            Text = S("Mp.LevelDevicesHelp"), Location = Pt(20, 40), Size = Sz(560, 48),
+            ForeColor = TextMuted, Font = new Font("Segoe UI", 8.5F), UseMnemonic = false
+        };
+        levels.Controls.Add(levelsHelp);
+        FollowCardWidth(levels, levelsHelp);
+        _levelDevices.Location = Pt(20, 94);
+        _levelDevices.Size = Sz(560, 156);
+        _levelDevices.BackColor = Color.White;
+        _levelDevices.ForeColor = TextBody;
+        levels.Controls.Add(_levelDevices);
+        FollowCardWidth(levels, _levelDevices);
+        // A device plugged in since the window opened is in the list once the list is entered.
+        _levelDevices.Enter += (_, _) => FillLevelDevices(ChosenLevelDevices());
+
+        var card2 = MakeCard(page, 28, 596, 600, 190, S("Mp.Announcements"));
         AddCardHelp(card2, S("Mp.AnnouncementsHelp"));
         y = 78;
         y = AddCheck(card2, _announceVolumeEnabled, S("Mp.AnnounceVolume"), y);
@@ -1489,7 +1511,7 @@ internal sealed class MainForm : Form
 
         // Nothing to set here: turning the PC on and off from the media player lives in the
         // integration's options, and the PC's part is the commands it allows on Capabilities.
-        var card3 = MakeCard(page, 28, 516, 600, 266, S("Mp.Power"));
+        var card3 = MakeCard(page, 28, 806, 600, 266, S("Mp.Power"));
         // Six lines of 8.5 pt text in Hungarian at the design width.
         var powerHelp = new Label
         {
@@ -1512,9 +1534,39 @@ internal sealed class MainForm : Form
         card3.Controls.Add(_powerCommandsState);
         FollowCardWidth(card3, _powerCommandsState);
 
-        BuildSendspinCard(page, 802);
+        BuildSendspinCard(page, 1092);
 
         return page;
+    }
+
+    // The devices that are ticked now, as they were chosen.
+    private List<AudioLevelDevice> ChosenLevelDevices() =>
+        _levelRows.Where((_, index) => index < _levelDevices.Items.Count && _levelDevices.GetItemChecked(index)).Select(row => row.Device).ToList();
+
+    private void FillLevelDevices(IReadOnlyList<AudioLevelDevice> chosen)
+    {
+        IReadOnlyList<AudioEndpoint> outputs = [];
+        IReadOnlyList<AudioEndpoint> inputs = [];
+        try
+        {
+            outputs = AudioEndpointService.ListEndpoints(inputs: false);
+            inputs = AudioEndpointService.ListEndpoints(inputs: true);
+        }
+        catch
+        {
+            // No audio service, or a device going just now: the chosen ones are listed all the same.
+        }
+
+        _levelRows = AudioLevelDevices.Rows(outputs, inputs, chosen, S("Mp.LevelOutput"), S("Mp.LevelInput"), S("Mp.VolumeDeviceAway"));
+        var labels = DistinctLabels(_levelRows.Select(row => row.Label).ToList());
+        _levelDevices.BeginUpdate();
+        _levelDevices.Items.Clear();
+        for (var index = 0; index < _levelRows.Count; index++)
+        {
+            _levelDevices.Items.Add(labels[index], _levelRows[index].Ticked);
+        }
+
+        _levelDevices.EndUpdate();
     }
 
     // The PC as a Sendspin player of Music Assistant. What is set here applies on Save, like the
@@ -3952,6 +4004,7 @@ internal sealed class MainForm : Form
         _capMedia.Checked = _settings.MqttMediaPlayerEnabled;
         _mediaCoverArt.Checked = _settings.MediaPlayerCoverArtEnabled;
         FillVolumeDevices(_settings.VolumeDevice);
+        FillLevelDevices(_settings.AudioLevelDevices);
         _announceVolumeEnabled.Checked = _settings.AnnouncementVolumeEnabled;
         _announceVolume.Value = Math.Clamp(_settings.AnnouncementVolume, 1, 100);
         _announceVolume.Enabled = _settings.AnnouncementVolumeEnabled;
@@ -4491,6 +4544,7 @@ internal sealed class MainForm : Form
         // The row's own choice: for the one the settings had, that is the choice as it was read,
         // so a save of something else does not write this device anew.
         _settings.VolumeDevice = (_volumeDevice.SelectedItem as OutputDeviceItem)?.Choice;
+        _settings.AudioLevelDevices = AudioLevelDevices.Normalize(AudioLevelDevices.InSavedOrder(_settings.AudioLevelDevices, ChosenLevelDevices()));
         _settings.AnnouncementVolumeEnabled = _announceVolumeEnabled.Checked;
         _settings.AnnouncementVolume = (int)_announceVolume.Value;
         _settings.AnnouncementPausesMedia = _announcePausesMedia.Checked;
@@ -4511,7 +4565,7 @@ internal sealed class MainForm : Form
         _settings.ServiceCommands = _cmdRows
             .Where(r => r.Service is not null && r.Service.Checked && r.Def.SupportsService)
             .Select(r => r.Def.Name).ToList();
-        _settings.MqttButtonsEnabled = _settings.TrayAppCommands.Count > 0;
+        _settings.MqttButtonsEnabled = _settings.TrayAppCommands.Count > 0 || _settings.AudioLevelDevices.Count > 0;
 
         _builtInGrid.EndEdit();
         _settings.BuiltInSensors = _builtInGrid.Rows.Cast<DataGridViewRow>()
@@ -4593,7 +4647,8 @@ internal sealed class MainForm : Form
             .Where(hotkey => hotkey.Keys.Length > 0)
             .ToList();
         _settings.MqttButtonsEnabled = _settings.TrayAppCommands.Count > 0
-            || customCommands.Any(command => command.Enabled);
+            || customCommands.Any(command => command.Enabled)
+            || _settings.AudioLevelDevices.Count > 0;
 
         SettingsStore.Save(_paths, _settings);
         return (langChanged, newHaToken);
