@@ -64,7 +64,9 @@ public sealed class UserActivityInputTests
             try
             {
                 Assert.True(SpinWait.SpinUntil(() => Idle() >= 1, TimeSpan.FromSeconds(5)));
-                Send(new Input { Type = 0, Data = new InputUnion { Mouse = new MouseInput { X = cursor.X == 0 ? 1 : -1, Flags = 1 } } });
+                Send(new Input { Type = 0, Data = new InputUnion { Mouse = new MouseInput { X = cursor.X <= 0 ? 20 : -20, Flags = 1 } } });
+                Assert.True(GetCursorPos(out var moved));
+                Assert.NotEqual(cursor.X, moved.X); // Prove the fixture actually moved the pointer.
                 Assert.True(SpinWait.SpinUntil(() => Idle() == 0, TimeSpan.FromSeconds(2)));
             }
             finally { SetCursorPos(cursor.X, cursor.Y); }
