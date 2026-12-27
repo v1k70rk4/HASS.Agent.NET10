@@ -125,26 +125,28 @@ internal static class NotificationMonitors
     }
 
     /// <summary>
-    /// Where each open window stands, in the order given: in the bottom right corner of its own
-    /// monitor, above the windows before it on that monitor. A pile that is as high as the monitor
-    /// goes on in a new column to its left. A window whose monitor is gone (a cable pulled out)
-    /// stands on the primary one.
+    /// Where each open window stands, in the order given: at its position on its own monitor, the
+    /// first one in the corner (or in the middle), the next ones further in: above it at the
+    /// bottom, below it at the top and in the middle. A pile that is as high as the monitor goes on
+    /// in a new column, further from the edge (to the right in the middle). Every position of a
+    /// monitor has a pile of its own. A window whose monitor is gone (a cable pulled out) stands on
+    /// the primary one.
     /// </summary>
-    /// <param name="windows">The windows' monitors by their Windows name, their sizes, and their distance from the right edge.</param>
+    /// <param name="windows">The windows' monitors by their Windows name, their sizes, their distance from the side edge, and their positions (<see cref="NotificationPositions"/>).</param>
     /// <param name="screens">The monitors there are now, with their working areas; one is the primary.</param>
-    /// <param name="bottom">The distance of the lowest window from the bottom.</param>
+    /// <param name="bottom">The distance of the first window from the bottom, or from the top.</param>
     /// <param name="gap">The distance between two windows.</param>
     public static IReadOnlyList<Point> Arrange(
-        IReadOnlyList<(string Screen, Size Size, int Right)> windows,
+        IReadOnlyList<(string Screen, Size Size, int Edge, string Position)> windows,
         IReadOnlyList<(string Name, Rectangle Area, bool Primary)> screens,
         int bottom = 16,
         int gap = 12)
     {
-        // For each monitor: how high its last column is, how far that is from the right edge, and
-        // how wide its widest window is.
-        var columns = new Dictionary<string, (int Height, int Shift, int Width)>(StringComparer.OrdinalIgnoreCase);
+        // For each pile: how far its last column has got from where it starts, how far that column
+        // is from the first one, how wide its widest window is, and where the columns start.
+        var piles = new Dictionary<(string Screen, string Position), (int Offset, int Shift, int Width, int Start)>();
         var places = new List<Point>(windows.Count);
-        foreach (var (wanted, size, right) in windows)
+        foreach (var (wanted, size, edge, asked) in windows)
         {
             var screen = screens.FirstOrDefault(screen => string.Equals(screen.Name, wanted, StringComparison.OrdinalIgnoreCase));
             if (screen.Name is null)
@@ -152,18 +154,37 @@ internal static class NotificationMonitors
                 screen = screens.FirstOrDefault(screen => screen.Primary);
             }
 
-            var name = screen.Name ?? string.Empty;
-            var column = columns.GetValueOrDefault(name, (Height: bottom, Shift: 0, Width: 0));
-            if (column.Width > 0 && size.Height + column.Height > screen.Area.Height)
+            var area = screen.Area;
+            var position = NotificationPositions.Normalize(asked);
+            var centered = position == NotificationPositions.Center;
+            var key = ((screen.Name ?? string.Empty).ToUpperInvariant(), position);
+            if (!piles.TryGetValue(key, out var pile))
             {
-                column = (bottom, column.Shift + column.Width + gap, 0);
+                // In the middle the first window is the one in the middle; the others hang below it.
+                var start = centered ? Math.Max(0, (area.Height - size.Height) / 2) : bottom;
+                pile = (start, 0, 0, start);
             }
+
+            if (pile.Width > 0 && size.Height + pile.Offset > area.Height)
+            {
+                pile = (pile.Start, pile.Shift + pile.Width + gap, 0, pile.Start);
+            }
+
+            var x = position switch
+            {
+                NotificationPositions.BottomLeft or NotificationPositions.TopLeft => area.Left + edge + pile.Shift,
+                NotificationPositions.Center => area.Left + ((area.Width - size.Width) / 2) + pile.Shift,
+                _ => area.Right - size.Width - edge - pile.Shift
+            };
+            var y = position is NotificationPositions.BottomRight or NotificationPositions.BottomLeft
+                ? area.Bottom - size.Height - pile.Offset
+                : area.Top + pile.Offset;
 
             // Never outside the monitor, whatever the number of windows: the last ones overlap then.
             places.Add(new Point(
-                Math.Max(screen.Area.Left, screen.Area.Right - size.Width - right - column.Shift),
-                Math.Max(screen.Area.Top, screen.Area.Bottom - size.Height - column.Height)));
-            columns[name] = (column.Height + size.Height + gap, column.Shift, Math.Max(column.Width, size.Width));
+                Math.Max(area.Left, Math.Min(x, area.Right - size.Width)),
+                Math.Max(area.Top, Math.Min(y, area.Bottom - size.Height))));
+            piles[key] = (pile.Offset + size.Height + gap, pile.Shift, Math.Max(pile.Width, size.Width), pile.Start);
         }
 
         return places;

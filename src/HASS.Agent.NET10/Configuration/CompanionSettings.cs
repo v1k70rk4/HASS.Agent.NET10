@@ -266,6 +266,12 @@ internal sealed class CompanionSettings
     /// </summary>
     public NotificationMonitorChoice? NotificationMonitor { get; set; }
 
+    /// <summary>Where on its monitor the app's own notification window stands: <see cref="NotificationPositions"/>.</summary>
+    public string NotificationPosition { get; set; } = NotificationPositions.BottomRight;
+
+    /// <summary>How big the app's own notification window is: <see cref="NotificationSizes"/>.</summary>
+    public string NotificationSize { get; set; } = NotificationSizes.Normal;
+
     /// <summary>A name of the user's own above the app's Windows notifications instead of the app's.</summary>
     public bool CustomNotificationNameEnabled { get; set; }
 
@@ -467,6 +473,8 @@ internal sealed class CompanionSettings
         HaLanguage = NormalizeLanguage(HaLanguage);
         NotificationStyle = NotificationStyles.Normalize(NotificationStyle);
         NotificationMonitor = NotificationMonitors.Normalize(NotificationMonitor);
+        NotificationPosition = NotificationPositions.Normalize(NotificationPosition);
+        NotificationSize = NotificationSizes.Normalize(NotificationSize);
         CustomNotificationName = CustomNotificationName.Trim();
         if (CustomNotificationName.Length > MaxNotificationNameLength)
         {

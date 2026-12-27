@@ -99,6 +99,8 @@ internal sealed class MainForm : Form
     private readonly CheckBox _capNotify = new();
     private readonly ComboBox _notificationStyle = new() { DropDownStyle = ComboBoxStyle.DropDownList };
     private readonly ComboBox _notificationMonitor = new() { DropDownStyle = ComboBoxStyle.DropDownList };
+    private readonly ComboBox _notificationPosition = new() { DropDownStyle = ComboBoxStyle.DropDownList };
+    private readonly ComboBox _notificationSize = new() { DropDownStyle = ComboBoxStyle.DropDownList };
     private readonly CheckBox _customNotificationName = new();
     private readonly TextBox _notificationName = new();
     private readonly TextBox _webViewUrl = new();
@@ -1126,7 +1128,7 @@ internal sealed class MainForm : Form
 
         AddPageTitle(page, S("Cap.Title"));
 
-        var card1 = MakeCard(page, 28, 56, 600, 376, S("Cap.Functions"));
+        var card1 = MakeCard(page, 28, 56, 600, 448, S("Cap.Functions"));
         var y = 44;
         y = AddCheck(card1, _capNotify, S("Cap.Notifications"), y);
         // Same order as NotificationStyleValues.
@@ -1142,6 +1144,15 @@ internal sealed class MainForm : Form
         // tells of the pick before it has moved to the row.
         _notificationMonitor.SelectionChangeCommitted += (_, _) =>
             _notificationMonitor.BeginInvoke(() => _pickedMonitor = _notificationMonitor.SelectedItem as MonitorItem);
+        // Same order as NotificationPositions.All.
+        _notificationPosition.Items.AddRange([
+            S("Cap.NotificationPositionBottomRight"), S("Cap.NotificationPositionBottomLeft"),
+            S("Cap.NotificationPositionTopRight"), S("Cap.NotificationPositionTopLeft"), S("Cap.NotificationPositionCenter")]);
+        y = AddField(card1, S("Cap.NotificationPosition"), _notificationPosition, y, inputWidth: 260) + 2;
+        // Same order as NotificationSizes.All.
+        _notificationSize.Items.AddRange([
+            S("Cap.NotificationSizeNormal"), S("Cap.NotificationSizeLarge"), S("Cap.NotificationSizeExtraLarge")]);
+        y = AddField(card1, S("Cap.NotificationSize"), _notificationSize, y, inputWidth: 260) + 2;
 
         // The tick box takes the place of the field's label.
         _customNotificationName.Text = S("Cap.CustomNotificationName");
@@ -1192,7 +1203,7 @@ internal sealed class MainForm : Form
             Text = S("Cap.Seconds"), Location = Pt(296, y - 30), AutoSize = true, ForeColor = TextMuted
         });
 
-        var cmdY = 444;
+        var cmdY = 516;
         var card2 = MakeCard(page, 28, cmdY, 600, 50 + SystemCommandCatalog.Commands.Count * 30 + 16, S("Cap.Commands"));
         y = 44;
         card2.Controls.Add(new Label { Text = S("Cap.ColTray"), Font = new Font("Segoe UI", 8.5F, FontStyle.Bold), ForeColor = TextMuted, Location = Pt(320, y), AutoSize = true });
@@ -3933,6 +3944,8 @@ internal sealed class MainForm : Form
         _capNotify.Checked = _settings.MqttNotificationsEnabled;
         _notificationStyle.SelectedIndex = Math.Max(0, Array.IndexOf(NotificationStyleValues, _settings.NotificationStyle));
         FillNotificationMonitors(_settings.NotificationMonitor);
+        _notificationPosition.SelectedIndex = Math.Max(0, Array.IndexOf(NotificationPositions.All, _settings.NotificationPosition));
+        _notificationSize.SelectedIndex = Math.Max(0, Array.IndexOf(NotificationSizes.All, _settings.NotificationSize));
         _customNotificationName.Checked = _settings.CustomNotificationNameEnabled;
         _notificationName.Text = _settings.CustomNotificationName;
         _notificationName.Enabled = _settings.CustomNotificationNameEnabled;
@@ -4469,6 +4482,8 @@ internal sealed class MainForm : Form
         _settings.MqttNotificationsEnabled = _capNotify.Checked;
         _settings.NotificationStyle = NotificationStyleValues[Math.Max(0, _notificationStyle.SelectedIndex)];
         _settings.NotificationMonitor = ChosenMonitor();
+        _settings.NotificationPosition = NotificationPositions.All[Math.Max(0, _notificationPosition.SelectedIndex)];
+        _settings.NotificationSize = NotificationSizes.All[Math.Max(0, _notificationSize.SelectedIndex)];
         _settings.CustomNotificationNameEnabled = _customNotificationName.Checked;
         _settings.CustomNotificationName = _notificationName.Text.Trim();
         _settings.MqttMediaPlayerEnabled = _capMedia.Checked;

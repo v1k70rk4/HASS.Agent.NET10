@@ -117,7 +117,25 @@ internal sealed class NotificationDataPayload
     public JsonElement? Monitor { get; init; }
 
     [JsonIgnore]
-    public string? MonitorName => Monitor switch
+    public string? MonitorName => TextOf(Monitor);
+
+    /// <summary>
+    /// Where on its monitor the app's own window stands, for this one: bottom_right, bottom_left,
+    /// top_right, top_left or center (<see cref="Configuration.NotificationPositions"/>). Read as
+    /// <see cref="Monitor"/> is: a wrong value costs the choice only.
+    /// </summary>
+    public JsonElement? Position { get; init; }
+
+    [JsonIgnore]
+    public string? PositionName => TextOf(Position);
+
+    /// <summary>How big the app's own window is, for this one: normal, large or extra_large (<see cref="Configuration.NotificationSizes"/>).</summary>
+    public JsonElement? Size { get; init; }
+
+    [JsonIgnore]
+    public string? SizeName => TextOf(Size);
+
+    private static string? TextOf(JsonElement? value) => value switch
     {
         { ValueKind: JsonValueKind.String } text => text.GetString(),
         { ValueKind: JsonValueKind.Number } number => number.GetRawText(),
