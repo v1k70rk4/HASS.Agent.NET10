@@ -2,7 +2,7 @@
 
 ![Windows](https://img.shields.io/badge/Windows-10%202004%2B%20%7C%2011-0078D4?logo=windows&logoColor=white)
 ![.NET](https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet&logoColor=white)
-![Version](https://img.shields.io/badge/version-10.14.2--beta.3-orange)
+![Version](https://img.shields.io/badge/version-10.15.0--beta.1-orange)
 ![Home Assistant](https://img.shields.io/badge/Home%20Assistant-MQTT%20%7C%20WebSocket%20API-41BDF5?logo=homeassistant&logoColor=white)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/15316/badge)](https://www.bestpractices.dev/projects/15316)
@@ -26,7 +26,7 @@ It is designed for Windows PCs you want to observe and control from Home Assista
 
 The .NET10 line starts at **version 10.0.0**. The classic client is a separate program: if you want to stay with it, it is still available from its own project, and the integration keeps a [`legacy` branch](https://github.com/v1k70rk4/HASS.Agent.NET10-Integration/tree/legacy) for it. Thinking about switching? See [Coming from HASS.Agent](docs/getting-started/migrating.md).
 
-> **Stable:** [10.14.1](https://github.com/v1k70rk4/HASS.Agent.NET10/releases/latest) &nbsp;·&nbsp; **Beta:** [10.14.2-beta.3](https://github.com/v1k70rk4/HASS.Agent.NET10/releases/tag/v10.14.2-beta.3) &nbsp;·&nbsp; [What changed](#what-changed) &nbsp;·&nbsp; [Full changelog](CHANGELOG.md)
+> **Stable:** [10.14.1](https://github.com/v1k70rk4/HASS.Agent.NET10/releases/latest) &nbsp;·&nbsp; **Beta:** [10.15.0-beta.1](https://github.com/v1k70rk4/HASS.Agent.NET10/releases/tag/v10.15.0-beta.1) &nbsp;·&nbsp; [What changed](#what-changed) &nbsp;·&nbsp; [Full changelog](CHANGELOG.md)
 
 ---
 
@@ -176,23 +176,33 @@ No telemetry, analytics, or usage data is collected or transmitted.
 
 ## What Changed
 
-### 10.14.2-beta.3
+### 10.15.0-beta.1
 
 > **Beta.** Out on the beta channel: tick **Beta updates** under **About → Update settings** to be offered the beta, or take it from the [releases page](https://github.com/v1k70rk4/HASS.Agent.NET10/releases). The current stable release is **10.14.1**, below.
 
-The third beta of 10.14.2: you choose the monitor the app's own notification window opens on, and closing the tray app no longer ends in a crash. Everything from beta.1 and beta.2 is in it. Built on .NET 10.0.16, as 10.14.1. Works with the Home Assistant integration **10.6.7** or newer; the integration **10.14.1** is still the one for it. Signed release.
+The first beta of 10.15.0: each audio device you choose gets a volume and a mute of its own in Home Assistant, the app's own notification window stands where you want it and in the size you want, and the media player in Home Assistant follows the PC at once. It carries on from the 10.14.2 betas: with these it is more than a patch release, so it goes on under a new number, and everything from those three betas is in it. Built on .NET 10.0.16, as 10.14.1. Works with the Home Assistant integration **10.6.7** or newer; the volume and mute entities, and the notification fields of their own, need the integration **10.15.0-beta.1**. Signed release.
 
-**New since beta.2**
+**New in this beta**
+
+- **New: a volume and a mute in Home Assistant for the audio devices you choose.** The media player sets the volume of one output. For any other output, and for a microphone, tick the device under **Volume and mute in Home Assistant** on the **Media player** page: it gets a volume (`number`) and a mute (`switch`) entity of its own in Home Assistant, whether it is the Windows default or not. The entities follow the device whichever way it is changed, at the PC or from Home Assistant, and they are unavailable while the device is not connected. No device is ticked by default. Needs the tray app's system sensors and the integration 10.15.0-beta.1. More in [Media player](docs/features/media-player.md#volume-and-mute-of-other-devices). Asked for in [#253](https://github.com/v1k70rk4/HASS.Agent.NET10/issues/253) by @Science4583, thank you!
+- **New: the position and the size of the notification window.** The app's own notification window opened at the bottom right, in one size. **Window position** on the **Capabilities** page puts it at the bottom right, the bottom left, the top right, the top left or the center of its monitor, and **Window size** makes it normal, large (one and a half times) or extra large (twice), with its text, picture, fields and buttons. A single notification can choose too, with `position` and `size`. Several open windows make a pile that does not cover the pile of another position, and a window that has no room in its size opens in the next smaller one. A Windows notification follows none of this. With the integration 10.15.0-beta.1 `monitor`, `position` and `size` have inputs of their own in the action's editor; inside `data` they work with any integration. More in [Notifications](docs/features/notifications.md#the-position-and-the-size-of-the-own-window). Asked for in [#261](https://github.com/v1k70rk4/HASS.Agent.NET10/issues/261) by @BuddySplash, thank you!
+- **The media player in Home Assistant follows the PC at once.** A new track, play, pause and a volume change reach Home Assistant right away, where they took half a second to a second and a half before. The tray app acts on what Windows reports instead of waiting for its next round; the progress of a track alone still goes out at most once every two seconds. By @Tsuring in [#265](https://github.com/v1k70rk4/HASS.Agent.NET10/pull/265), thank you!
+- **Fixed: the tray app's system sensors, switched on while connected over MQTT, sent no values.** Home Assistant was told of the sensors, but values came only after the next reconnect or a restart of the app. A save that switches them on or off now makes the connection again.
+- **Sendspin: the log says the format of the stream.** The line about the output being opened names what comes from Music Assistant (the codec, the sample rate, the bits), and a new line says when that changes while the output stays open.
+- **Simplified Chinese**: the texts of the volume device and of the notification monitor, by @natsu-tsuki in [#266](https://github.com/v1k70rk4/HASS.Agent.NET10/pull/266), thank you!
+- **Libraries**: NAudio 3.4.0.
+
+**From 10.14.2-beta.3**
 
 - **New: the monitor of the notification window.** The app's own notification window always opened on the primary monitor, where it is easily missed by somebody working on another one. **Own window opens on** on the **Capabilities** page chooses the primary monitor, as before, the monitor with the mouse pointer, or one of the PC's monitors. A single notification can choose too, with `monitor` in the `data` object of the action. The window takes the scale of its monitor, and when a monitor is unplugged its windows move to the primary one. Where a Windows notification appears is still up to Windows. More in [Notifications](docs/features/notifications.md#the-monitor-of-the-own-window). Asked for in [#257](https://github.com/v1k70rk4/HASS.Agent.NET10/issues/257) by @BuddySplash, thank you!
 - **Fixed: many notification windows at once ran over the top of the screen.** They go on in a new column now.
 - **Fixed: closing the tray app ended in a crash.** Since 10.9.2, each time the tray app was closed, Windows recorded a crash of HASS.Agent. Nothing was lost by it, and nothing showed it but the Windows event log: the connections were closed by then.
 
-**From beta.2**
+**From 10.14.2-beta.2**
 
 - **New: a volume device for the media player.** On a PC with several outputs in use, the Windows default is not always the one to turn up and down. **Volume device** on the **Media player** page chooses the output whose volume and mute the media player in Home Assistant works with: the Windows default, as before, or one of the PC's output devices. Nothing is re-routed: the default output of Windows stays what it was. The **Volume** and **Muted** sensors and the volume commands follow the same device. While the chosen device is not there (a headset unplugged, a TV switched off), the volume reads 0 and setting it does nothing: the app does not turn to another output in its place. The one exception is a device whose id Windows does not have at all, as in settings brought over from another PC: that one is looked up by its name, and the first active output of that name is used. An announcement still plays on the Windows default output. More in [Media player](docs/features/media-player.md#the-volume-device). Asked for in [#253](https://github.com/v1k70rk4/HASS.Agent.NET10/issues/253) by @Science4583, thank you!
 
-**From beta.1**
+**From 10.14.2-beta.1**
 
 - **Fixed: over the HA API the tray app could stay off Home Assistant after a sleep, until it was started again.** Its entities went unavailable, and the log said nothing. Two ways into that are closed: a connection that was still open on the PC with nobody at the other end, and a part of the app that was stuck in a call into Windows while the old connection was being closed. The app now checks that Home Assistant answers, and connects again when it does not, as a rule within two minutes. A part that does not stop no longer holds up the next connection, over MQTT too, and connecting itself has a limit of one minute. Reported in [#246](https://github.com/v1k70rk4/HASS.Agent.NET10/issues/246) by @Z-weapon, thank you!
 - **The log says why a HA API connection was lost**, and which part of the app did not stop in time.
