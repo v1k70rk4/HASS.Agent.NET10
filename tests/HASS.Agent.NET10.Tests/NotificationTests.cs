@@ -431,6 +431,35 @@ public class NotificationMonitorTests
     }
 
     [Fact]
+    public void A_column_beside_another_pile_is_clear_of_the_windows_own_pile_too()
+    {
+        // The third one would stand on the top right one, and the column beside that would be
+        // on the first one, which is of its own pile: it goes on past that one as well.
+        var places = NotificationMonitors.Arrange(
+            [(Left, new Size(842, 300), 16, Corner), (Left, new Size(422, 300), 16, NotificationPositions.TopRight), (Left, new Size(842, 600), 16, Corner)],
+            Two);
+
+        Assert.Equal([new Point(1062, 724), new Point(1482, 16), new Point(208, 424)], places);
+    }
+
+    [Fact]
+    public void From_the_middle_a_window_goes_left_when_the_right_has_no_room()
+    {
+        // The one at the top right reaches the middle, and to its right the monitor ends.
+        var places = NotificationMonitors.Arrange(
+            [(Left, new Size(842, 300), 16, NotificationPositions.TopRight), (Left, new Size(422, 600), 16, NotificationPositions.Center)],
+            Two);
+        Assert.Equal([new Point(1062, 16), new Point(628, 220)], places);
+
+        // The next one does not fit below it, and the column to its right would be under the
+        // top right one again: it goes on to the left as well, past the first.
+        places = NotificationMonitors.Arrange(
+            [(Left, new Size(842, 300), 16, NotificationPositions.TopRight), (Left, new Size(422, 600), 16, NotificationPositions.Center), (Left, new Size(422, 600), 16, NotificationPositions.Center)],
+            Two);
+        Assert.Equal([new Point(1062, 16), new Point(628, 220), new Point(194, 220)], places);
+    }
+
+    [Fact]
     public void With_no_room_beside_the_other_pile_the_window_stands_where_its_own_pile_has_it()
     {
         // Two windows more than half the monitor wide and high: there is no column beside either.
@@ -663,6 +692,31 @@ public class NotificationPlacementTests
             typed.Text = "Leave it at the door";
             var extra = window.Size;
 
+            // On, but off every screen: what is drawn below is drawn with the fonts the window has.
+            window.Location = new Point(-20000, -20000);
+            window.Show();
+            void Draw()
+            {
+                Application.DoEvents();
+                using var picture = new Bitmap(window.Width, window.Height);
+                window.DrawToBitmap(picture, new Rectangle(Point.Empty, window.Size));
+            }
+
+            static bool LetGo(Font font)
+            {
+                try
+                {
+                    _ = font.GetHeight();
+                    return false;
+                }
+                catch (ArgumentException)
+                {
+                    return true;
+                }
+            }
+
+            var made = window.Font;
+
             // Room for a window a little bigger than this one, with its gap on both sides.
             Rectangle RoomFor(Size size) => new(screen.WorkingArea.Location, new Size(size.Width + (2 * window.Edge) + 8, size.Height + (2 * window.Edge) + 8));
             void IsLike(Form other)
@@ -685,14 +739,28 @@ public class NotificationPlacementTests
             // Room for the large one only, then for the normal one only; never smaller than that.
             Assert.True(window.FitInto(RoomFor(large.Size)));
             IsLike(large);
+            Draw();
             Assert.False(window.FitInto(RoomFor(large.Size)));
+            var shrunk = window.Font;
+            Assert.NotSame(made, shrunk);
             Assert.True(window.FitInto(RoomFor(normal.Size)));
             IsLike(normal);
+            Draw();
             Assert.False(window.FitInto(new Rectangle(0, 0, 100, 100)));
             IsLike(normal);
 
+            // The font the first shrinking made is let go once the second one replaced it; the
+            // one the window was made with is not the shrinking's to let go, and the last one
+            // goes with the window.
+            Assert.True(LetGo(shrunk));
+            Assert.False(LetGo(made));
+            var last = window.Font;
+            Assert.False(LetGo(last));
+
             Assert.Equal("Leave it at the door", window.Controls.OfType<TextBox>().Single().Text);
             Assert.Same(typed, window.Controls.OfType<TextBox>().Single());
+            window.Dispose();
+            Assert.True(LetGo(last));
         });
     }
 

@@ -32,6 +32,10 @@ internal sealed class ActionNotificationForm : Form
     private readonly List<(string Id, TextBox Box)> _inputs = [];
     private readonly Image? _image;
     private double _zoom;
+
+    // The fonts a change of size made: each is let go when the next change replaces it, and the
+    // last ones with the window. Fonts from elsewhere (Windows scales them to a monitor) are not ours.
+    private readonly HashSet<Font> _resized = [];
     private Button? _firstAction;
 
     /// <summary>
@@ -201,7 +205,21 @@ internal sealed class ActionNotificationForm : Form
     private void Rescale(double factor)
     {
         int Scaled(int value) => (int)Math.Round(value * factor);
-        static Font Sized(Font font, double by) => new(font.FontFamily, (float)(font.Size * by), font.Style, font.Unit);
+        Font Sized(Font font, double by)
+        {
+            var sized = new Font(font.FontFamily, (float)(font.Size * by), font.Style, font.Unit);
+            _resized.Add(sized);
+            return sized;
+        }
+
+        // Only once nothing shows it any more.
+        void LetGo(Font replaced)
+        {
+            if (_resized.Remove(replaced))
+            {
+                replaced.Dispose();
+            }
+        }
 
         var height = ClientSize.Height;
         var controls = Controls.Cast<Control>().ToList();
@@ -210,10 +228,14 @@ internal sealed class ActionNotificationForm : Form
         var own = controls.Where(control => !ReferenceEquals(control.Font, Font)).ToList();
 
         SuspendLayout();
-        Font = Sized(Font, factor);
+        var before = Font;
+        Font = Sized(before, factor);
+        LetGo(before);
         foreach (var control in own)
         {
-            control.Font = Sized(control.Font, factor);
+            before = control.Font;
+            control.Font = Sized(before, factor);
+            LetGo(before);
         }
 
         for (var index = 0; index < controls.Count; index++)
@@ -249,6 +271,15 @@ internal sealed class ActionNotificationForm : Form
         }
 
         base.Dispose(disposing);
+        if (disposing)
+        {
+            foreach (var font in _resized)
+            {
+                font.Dispose();
+            }
+
+            _resized.Clear();
+        }
     }
 
     /// <summary>Logical (96 DPI) pixels of the normal window to the pixels of this one, on the screen it is on.</summary>

@@ -175,12 +175,14 @@ internal static class NotificationMonitors
                 Math.Max(area.Top, Math.Min(spot.Y, area.Bottom - size.Height)),
                 size.Width,
                 size.Height);
-            Rectangle? InTheWay(Point spot)
+            // The windows of the other piles of the monitor; of the window's own pile too once it
+            // has left its place in it, since a column beside another pile can meet its own.
+            Rectangle? InTheWay(Point spot, bool ownToo)
             {
                 var here = On(spot);
                 foreach (var other in placed)
                 {
-                    if (other.Screen == key.Item1 && other.Position != position && other.Place.IntersectsWith(here))
+                    if (other.Screen == key.Item1 && (ownToo || other.Position != position) && other.Place.IntersectsWith(here))
                     {
                         return other.Place;
                     }
@@ -189,25 +191,38 @@ internal static class NotificationMonitors
                 return null;
             }
 
-            // A window of another position's pile is there already: on in a column beside it, as
-            // far as the monitor reaches. When that does not get it clear of the other pile, the
-            // window stands where its own pile has it, over the other.
-            var spot = pile.Spot(area, size, edge, position);
-            var own = pile.Copy();
-            for (var tries = 0; InTheWay(spot) is { } blocker; tries++)
+            // A window of another position's pile is there already: on in a column beside what is
+            // in the way, as far as the monitor reaches. Null when that does not get it clear.
+            (Pile Pile, Point Spot)? Clear(bool leftwards)
             {
-                pile.ColumnBeside(blocker, area, edge, position, gap);
-                var beside = pile.Spot(area, size, edge, position);
-                if (tries >= placed.Count || On(beside).Location == On(spot).Location)
+                var trial = pile.Copy();
+                var at = trial.Spot(area, size, edge, position);
+                for (var tries = 0; InTheWay(at, ownToo: tries > 0) is { } blocker; tries++)
                 {
-                    pile = own;
-                    spot = pile.Spot(area, size, edge, position);
-                    break;
+                    trial.ColumnBeside(blocker, area, size, edge, position, gap, leftwards);
+                    var beside = trial.Spot(area, size, edge, position);
+                    if (tries >= placed.Count || On(beside).Location == On(at).Location)
+                    {
+                        return null;
+                    }
+
+                    at = beside;
                 }
 
-                spot = beside;
+                return (trial, at);
             }
 
+            // Further in from its edge; from the middle to the right, and to the left when the
+            // right has no room. With no clear place the window stands where its own pile has it,
+            // over the other.
+            var clear = Clear(leftwards: false)
+                ?? (position == NotificationPositions.Center ? Clear(leftwards: true) : null);
+            if (clear is { } found)
+            {
+                pile = found.Pile;
+            }
+
+            var spot = clear?.Spot ?? pile.Spot(area, size, edge, position);
             var place = On(spot);
             places.Add(place.Location);
             placed.Add((key.Item1, position, place));
@@ -266,8 +281,11 @@ internal static class NotificationMonitors
             Begin();
         }
 
-        /// <summary>A column beside a window of another pile that stands in the way.</summary>
-        public void ColumnBeside(Rectangle blocker, Rectangle area, int edge, string position, int gap)
+        /// <summary>
+        /// A column beside a window that stands in the way: further from the pile's edge, and in
+        /// the middle to the right of it, or to its left when asked so.
+        /// </summary>
+        public void ColumnBeside(Rectangle blocker, Rectangle area, Size size, int edge, string position, int gap, bool leftwards)
         {
             switch (position)
             {
@@ -275,7 +293,7 @@ internal static class NotificationMonitors
                     Shift = blocker.Right + gap - (area.Left + edge);
                     break;
                 case NotificationPositions.Center:
-                    Left = blocker.Right + gap;
+                    Left = leftwards ? blocker.Left - gap - size.Width : blocker.Right + gap;
                     break;
                 default:
                     Shift = area.Right - edge - blocker.Left + gap;
