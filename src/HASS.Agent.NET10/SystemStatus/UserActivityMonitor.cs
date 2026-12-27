@@ -12,6 +12,7 @@ internal sealed class UserActivityMonitor : IDisposable
 {
     private const int MouseMove = 0x0200;
     private readonly IdleActivityTracker _activity;
+    private readonly GamepadPoller _gamepads;
     private readonly FileLog _log;
     private readonly Func<bool> _enabled;
     private bool _hooksAttempted;
@@ -27,6 +28,7 @@ internal sealed class UserActivityMonitor : IDisposable
     {
         _log = log;
         _enabled = enabled ?? (() => true);
+        _gamepads = new GamepadPoller(ReadGamepad, () => Environment.TickCount64);
         var cursorKnown = GetCursorPos(out var point);
         _activity = new IdleActivityTracker(() => Environment.TickCount64,
             cursorKnown ? point.X : null, cursorKnown ? point.Y : null);
@@ -75,14 +77,7 @@ internal sealed class UserActivityMonitor : IDisposable
         {
             try
             {
-                for (uint i = 0; i < 4; i++)
-                {
-                    if (XInputGetState(i, out var state) != 0) continue;
-                    connected = true;
-                    var p = state.Gamepad;
-                    active |= GamepadActivity.IsActive(p.Buttons, p.LeftTrigger, p.RightTrigger,
-                        p.LeftX, p.LeftY, p.RightX, p.RightY);
-                }
+                (connected, active) = _gamepads.Poll();
             }
             catch (DllNotFoundException) { _xInputAvailable = false; }
             catch (EntryPointNotFoundException) { _xInputAvailable = false; }
@@ -105,6 +100,14 @@ internal sealed class UserActivityMonitor : IDisposable
             }
         }
         _activity.ControllerPoll(connected, active);
+    }
+
+    private static GamepadState? ReadGamepad(uint index)
+    {
+        if (XInputGetState(index, out var state) != 0) return null;
+        var p = state.Gamepad;
+        return new GamepadState(p.Buttons, p.LeftTrigger, p.RightTrigger,
+            p.LeftX, p.LeftY, p.RightX, p.RightY);
     }
 
     private void RemoveHooks()
