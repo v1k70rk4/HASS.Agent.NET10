@@ -199,7 +199,7 @@
     "Mp.VolumeDeviceHint": "Az a kimenet, amelynek a hangerejét és a némítását a médialejátszó állítja. A Hangerő és a Némítva szenzor és a hangerő-parancsok is ezt követik. A bemondás a Windows alapértelmezett kimenetén szól, bármi van itt kiválasztva.",
     "Mp.VolumeDeviceAway": "(nincs csatlakoztatva)",
     "Mp.LevelDevices": "Hangerő és némítás a Home Assistantban",
-    "Mp.LevelDevicesHelp": "Minden itt kipipált eszköz saját hangerő- és némítás-entitást kap a Home Assistantban, akár alapértelmezett eszköz, akár nem. A tálcaalkalmazás rendszerszenzoraival együtt működnek, és a 10.14.2-es vagy újabb integráció kell hozzájuk.",
+    "Mp.LevelDevicesHelp": "Minden itt kipipált eszköz saját hangerő- és némítás-entitást kap a Home Assistantban, akár alapértelmezett eszköz, akár nem. A tálcaalkalmazás rendszerszenzoraival együtt működnek, és a 10.15.0-es vagy újabb integráció kell hozzájuk.",
     "Mp.LevelOutput": "Kimenet: {0}",
     "Mp.LevelInput": "Mikrofon: {0}",
     "Mp.Announcements": "Bemondások",
