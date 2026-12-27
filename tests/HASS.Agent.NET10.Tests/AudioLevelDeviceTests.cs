@@ -186,6 +186,51 @@ public sealed class AudioLevelDeviceTests
             json.RootElement.GetProperty("audio_devices").GetRawText());
     }
 
+    [Fact]
+    public void The_tray_app_tells_of_the_chosen_devices_only_while_its_system_sensors_are_on()
+    {
+        var settings = new CompanionSettings { AudioLevelDevices = [Speakers, Microphone] };
+
+        Assert.Equal(
+            [
+                new AudioDeviceDescriptor(SpeakersId, "Speakers (Realtek)", AudioLevelDevice.Output),
+                new AudioDeviceDescriptor(MicrophoneId, "Microphone (USB)", AudioLevelDevice.Input)
+            ],
+            Mqtt.MqttCompanionService.AudioDevicesFor(settings, systemSensorsEnabled: true));
+        // The values travel with those sensors: with them off there would be entities with no value.
+        Assert.Empty(Mqtt.MqttCompanionService.AudioDevicesFor(settings, systemSensorsEnabled: false));
+        Assert.Empty(Mqtt.MqttCompanionService.AudioDevicesFor(new CompanionSettings(), systemSensorsEnabled: true));
+    }
+
+    [Fact]
+    public void A_command_sets_a_chosen_device_in_the_tray_app_and_nothing_else()
+    {
+        var settings = new CompanionSettings { AudioLevelDevices = [Speakers, Microphone] };
+
+        Assert.Equal(Microphone, Mqtt.MqttCompanionService.DeviceOfCommand(settings, serviceRole: false, MicrophoneId));
+        // A device that is not ticked is never set, whatever id Home Assistant sends.
+        Assert.Null(Mqtt.MqttCompanionService.DeviceOfCommand(settings, serviceRole: false, HeadsetId));
+        Assert.Null(Mqtt.MqttCompanionService.DeviceOfCommand(settings, serviceRole: false, null));
+        // The service has no audio of the user's session.
+        Assert.Null(Mqtt.MqttCompanionService.DeviceOfCommand(settings, serviceRole: true, MicrophoneId));
+    }
+
+    [Fact]
+    public void The_tray_app_sends_the_levels_with_its_sensors_and_the_service_never_does()
+    {
+        using var log = NewLog();
+        // Chosen, but not a device of this PC: the list is there and it is empty.
+        using var audio = new AudioEndpointService(log, null, () => [Speakers]);
+        using var trayApp = new SystemMetricsService(log, null, audio, includeInteractiveMetrics: true);
+        using var service = new SystemMetricsService(log, null, audio, includeInteractiveMetrics: false);
+        using var nothingChosen = new AudioEndpointService(log, null, () => []);
+        using var trayAppWithNone = new SystemMetricsService(log, null, nothingChosen, includeInteractiveMetrics: true);
+
+        Assert.Empty(Assert.IsAssignableFrom<IReadOnlyList<AudioDeviceLevel>>(trayApp.Read().AudioDeviceLevels));
+        Assert.Null(service.Read(serviceRole: true).AudioDeviceLevels);
+        Assert.Null(trayAppWithNone.Read().AudioDeviceLevels);
+    }
+
     private static FileLog NewLog() => new(Path.Combine(Path.GetTempPath(), "hass-agent-tests.log"));
 
     private static AudioLevelDevice? TheDefault(DataFlow flow)

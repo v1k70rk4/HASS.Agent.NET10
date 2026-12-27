@@ -1732,7 +1732,7 @@ internal sealed class MqttCompanionService : IDisposable
             systemSensorsEnabled ? BuildStandardSensorDescriptors(serviceRole: false) : [],
             buttonsEnabled ? BuildCustomCommandDescriptors(serviceRole: false) : [],
             BuildHotkeyDescriptors(),
-            systemSensorsEnabled ? BuildAudioDeviceDescriptors() : []);
+            AudioDevicesFor(_settings, systemSensorsEnabled));
 
         await _haWs!.PublishDeviceDiscoveryAsync(new
         {
@@ -2145,7 +2145,7 @@ internal sealed class MqttCompanionService : IDisposable
                 systemSensorsEnabled ? BuildStandardSensorDescriptors(serviceRole: false) : [],
                 buttonsEnabled ? BuildCustomCommandDescriptors(serviceRole: false) : [],
                 BuildHotkeyDescriptors(),
-                systemSensorsEnabled ? BuildAudioDeviceDescriptors() : []);
+                AudioDevicesFor(_settings, systemSensorsEnabled));
 
         await PublishJsonAsync(
             $"hass.agent/devices/{TopicId}",
@@ -3069,12 +3069,10 @@ internal sealed class MqttCompanionService : IDisposable
         && ReferenceEquals(askedOnRun, runNow)
         && (askedOnHaApi is null || ReferenceEquals(askedOnHaApi, haApiNow));
 
-    // The hass_agent.set_app_volume service: belongs to the audio sessions sensor.
-    // Only a device that is chosen in the settings is ever set: the id in the command picks one
-    // of those, it does not name a device of the PC.
+    // The volume and the mute of an audio device chosen for Home Assistant.
     private void HandleDeviceLevelCommand(string commandName, SystemCommandMessage command, bool serviceRole, string transport)
     {
-        var device = serviceRole ? null : Media.AudioLevelDevices.Chosen(_settings.AudioLevelDevices, command.Text);
+        var device = DeviceOfCommand(_settings, serviceRole, command.Text);
         if (device is null)
         {
             _log.Warning($"{commandName} received over {transport} for an audio device that is not chosen for Home Assistant in the tray app.");
@@ -3092,6 +3090,7 @@ internal sealed class MqttCompanionService : IDisposable
         TriggerPushUpdate();
     }
 
+    // The hass_agent.set_app_volume service: belongs to the audio sessions sensor.
     private void HandleAppVolumeCommand(SystemCommandMessage command, bool serviceRole, string transport)
     {
         var enabled = !serviceRole && _settings.BuiltInSensors.Any(sensor =>
@@ -3238,11 +3237,21 @@ internal sealed class MqttCompanionService : IDisposable
 
     // The audio devices chosen for a volume and a mute entity of their own. Their values go with
     // the tray app's sensors, so they are told of only while those are on.
-    private IReadOnlyList<Media.AudioDeviceDescriptor> BuildAudioDeviceDescriptors()
+    internal static IReadOnlyList<Media.AudioDeviceDescriptor> AudioDevicesFor(CompanionSettings settings, bool systemSensorsEnabled)
     {
-        return _settings.AudioLevelDevices
-            .Select(device => new Media.AudioDeviceDescriptor(device.Id, device.Name, device.Kind))
-            .ToList();
+        return systemSensorsEnabled
+            ? settings.AudioLevelDevices
+                .Select(device => new Media.AudioDeviceDescriptor(device.Id, device.Name, device.Kind))
+                .ToList()
+            : [];
+    }
+
+    // The device a set_device_volume or set_device_mute command is for. Only the tray app sets
+    // one, and only a device that is chosen in the settings: the id in the command picks one of
+    // those, it does not name a device of the PC.
+    internal static Media.AudioLevelDevice? DeviceOfCommand(CompanionSettings settings, bool serviceRole, string? id)
+    {
+        return serviceRole ? null : Media.AudioLevelDevices.Chosen(settings.AudioLevelDevices, id);
     }
 
     private IReadOnlyList<HotkeyDescriptor> BuildHotkeyDescriptors()
