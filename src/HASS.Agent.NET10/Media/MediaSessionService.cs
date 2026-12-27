@@ -287,20 +287,34 @@ internal sealed class MediaSessionService : IDisposable
         StopAsync().GetAwaiter().GetResult();
     }
 
-    /// <summary>
-    /// Whether a round of the monitor that failed is worth a warning. A session that is just
-    /// closing can fail a call where it mostly answers with nothing, and the next round, two
-    /// seconds on, no longer sees it: one failure alone goes to the debug log. One that comes
-    /// again right after is warned of, once for as long as it lasts.
-    /// </summary>
-    internal static bool WarnsOfFailure(int failuresInARow) => failuresInARow == 2;
+    // A closing session can fail several reads in a burst. Warn once if the
+    // failures last two seconds, then stay quiet until a round succeeds.
+    internal sealed class FailureStreak
+    {
+        private long? _firstFailure;
+        private bool _warned;
+
+        public bool ShouldWarn(long now)
+        {
+            _firstFailure ??= now;
+            if (_warned || now - _firstFailure.Value < 2000) return false;
+            _warned = true;
+            return true;
+        }
+
+        public void Reset()
+        {
+            _firstFailure = null;
+            _warned = false;
+        }
+    }
 
     private async Task MonitorAsync(GlobalSystemMediaTransportControlsSessionManager manager, CancellationToken cancellationToken)
     {
         using var changes = new MediaSessionChanges(manager, _audioEndpoint, _log);
         var change = MediaChange.Sessions;
         long nextCoverCheck = 0;
-        var failures = 0;
+        var failures = new FailureStreak();
         while (!cancellationToken.IsCancellationRequested)
         {
             try
@@ -313,6 +327,7 @@ internal sealed class MediaSessionService : IDisposable
                 if (_publishState is not null)
                 {
                     await _publishState(message);
+                    changes.Published();
                 }
 
                 // A moving volume slider should neither read the artwork at every step
@@ -340,14 +355,14 @@ internal sealed class MediaSessionService : IDisposable
                     }
                 }
 
-                failures = 0;
+                failures.Reset();
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 // With the kind and the place: this is a failure that comes once in a long while,
                 // and its message alone ("Object reference not set...") does not tell which call it was.
                 var failure = $"Unable to publish media state: {ExceptionPlace.Describe(ex)}";
-                if (WarnsOfFailure(++failures))
+                if (failures.ShouldWarn(Environment.TickCount64))
                 {
                     _log.Warning(failure);
                 }

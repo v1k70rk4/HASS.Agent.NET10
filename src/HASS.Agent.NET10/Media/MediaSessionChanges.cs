@@ -6,15 +6,16 @@ using Session = Windows.Media.Control.GlobalSystemMediaTransportControlsSession;
 namespace HASS.Agent.Companion.Media;
 
 // A change can also change which session is playing, and with it the cover.
-internal enum MediaChange { State, Track, Sessions }
+internal enum MediaChange { Progress, State, Track, Sessions }
 
 internal sealed class MediaRefresh : IDisposable
 {
+    private const int RefreshIntervalMs = 2000;
     private readonly Lock _gate = new();
     private readonly SemaphoreSlim _wake = new(0, 1);
     private MediaChange? _pending;
     private bool _disposed;
-    private long? _lastTimeline;
+    private long? _lastPosition;
 
     public void Signal(MediaChange change)
     {
@@ -31,15 +32,27 @@ internal sealed class MediaRefresh : IDisposable
     {
         lock (_gate)
         {
-            if (_lastTimeline is long last && now - last < 500) return;
-            _lastTimeline = now;
-            Signal(MediaChange.State);
+            if (_lastPosition is long last && now - last < RefreshIntervalMs) return;
+            _lastPosition = now;
+            Signal(MediaChange.Progress);
+        }
+    }
+
+    // Every published state includes the position, including the two-second fallback.
+    // The monitor is the only waiter. Drop a progress wake queued during its read,
+    // but keep any volume, playback or track change that arrived with it.
+    public void Published(long now)
+    {
+        lock (_gate)
+        {
+            _lastPosition = now;
+            if (_pending == MediaChange.Progress && _wake.Wait(0)) _pending = null;
         }
     }
 
     public async Task<MediaChange> WaitAsync(CancellationToken token)
     {
-        if (!await _wake.WaitAsync(TimeSpan.FromSeconds(2), token))
+        if (!await _wake.WaitAsync(RefreshIntervalMs, token))
         {
             return MediaChange.Track;
         }
@@ -50,7 +63,7 @@ internal sealed class MediaRefresh : IDisposable
         {
             var change = _pending!.Value;
             _pending = null;
-            return change;
+            return change == MediaChange.Progress ? MediaChange.State : change;
         }
     }
 
@@ -86,6 +99,8 @@ internal sealed class MediaSessionChanges : IDisposable
     }
 
     public Task<MediaChange> WaitAsync(CancellationToken token) => _refresh.WaitAsync(token);
+
+    public void Published() => _refresh.Published(Environment.TickCount64);
 
     public void WatchSessions(MediaChange change)
     {

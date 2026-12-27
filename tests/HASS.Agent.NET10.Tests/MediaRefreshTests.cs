@@ -14,24 +14,56 @@ public sealed class MediaRefreshTests
         refresh.Signal(MediaChange.State);
         Assert.Equal(MediaChange.Sessions, await refresh.WaitAsync(TestContext.Current.CancellationToken));
 
-        using var stop = new CancellationTokenSource();
-        var next = refresh.WaitAsync(stop.Token);
-        await stop.CancelAsync();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => next);
+        await AssertNoWakeAsync(refresh);
+    }
+
+    private static async Task AssertNoWakeAsync(MediaRefresh refresh)
+    {
+        // Let a stray wake finish its 50 ms settle delay before cancelling.
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        stop.CancelAfter(TimeSpan.FromMilliseconds(250));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => refresh.WaitAsync(stop.Token));
     }
 
     [Fact]
-    public async Task Continuous_progress_does_not_mask_a_track_change()
+    public async Task Progress_alone_wakes_at_most_once_every_two_seconds()
     {
         using var refresh = new MediaRefresh();
         var token = TestContext.Current.CancellationToken;
         refresh.Timeline(1000);
         Assert.Equal(MediaChange.State, await refresh.WaitAsync(token));
-        refresh.Timeline(1010);
-        refresh.Signal(MediaChange.Track);
-        Assert.Equal(MediaChange.Track, await refresh.WaitAsync(token));
         refresh.Timeline(1500);
+        refresh.Timeline(2999);
+        await AssertNoWakeAsync(refresh);
+        refresh.Timeline(3000);
         Assert.Equal(MediaChange.State, await refresh.WaitAsync(token));
+    }
+
+    [Fact]
+    public async Task A_full_read_also_covers_progress_queued_during_the_read()
+    {
+        using var refresh = new MediaRefresh();
+        refresh.Timeline(1000);
+        refresh.Published(1100);
+        refresh.Timeline(3099);
+        await AssertNoWakeAsync(refresh);
+        refresh.Timeline(3100);
+        Assert.Equal(MediaChange.State, await refresh.WaitAsync(TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task Progress_never_delays_volume_playback_or_track_changes()
+    {
+        using var refresh = new MediaRefresh();
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        stop.CancelAfter(TimeSpan.FromSeconds(1));
+        refresh.Timeline(1000);
+        refresh.Signal(MediaChange.State);
+        refresh.Published(1100);
+        Assert.Equal(MediaChange.State, await refresh.WaitAsync(stop.Token));
+        refresh.Timeline(1200);
+        refresh.Signal(MediaChange.Track);
+        Assert.Equal(MediaChange.Track, await refresh.WaitAsync(stop.Token));
     }
 
     [Fact]

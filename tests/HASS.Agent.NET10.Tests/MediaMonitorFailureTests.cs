@@ -62,10 +62,29 @@ public sealed class MediaMonitorFailureTests
     }
 
     [Fact]
-    public void One_failed_round_is_not_warned_of_and_a_second_in_a_row_is_once()
+    public void Only_a_streak_lasting_two_seconds_warns_and_only_once()
     {
-        Assert.Equal(
-            [false, true, false, false, false],
-            Enumerable.Range(1, 5).Select(MediaSessionService.WarnsOfFailure));
+        var failures = new MediaSessionService.FailureStreak();
+        Assert.False(failures.ShouldWarn(1000));
+        Assert.False(failures.ShouldWarn(1050));
+        Assert.False(failures.ShouldWarn(2999));
+        Assert.True(failures.ShouldWarn(3000));
+        Assert.False(failures.ShouldWarn(5100));
+
+        failures.Reset();
+        Assert.False(failures.ShouldWarn(5200));
+        Assert.True(failures.ShouldWarn(7300));
+    }
+
+    [Fact]
+    public void A_success_ends_a_short_streak_before_it_can_warn()
+    {
+        var failures = new MediaSessionService.FailureStreak();
+        Assert.False(failures.ShouldWarn(0));
+        Assert.False(failures.ShouldWarn(1900));
+        failures.Reset();
+        Assert.False(failures.ShouldWarn(2000));
+        Assert.False(failures.ShouldWarn(3999));
+        Assert.True(failures.ShouldWarn(4000));
     }
 }
