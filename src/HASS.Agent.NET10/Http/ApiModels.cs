@@ -185,5 +185,5 @@ internal sealed record ApiCapabilitiesResponse(
     [property: JsonPropertyName("custom_commands")] IReadOnlyList<HASS.Agent.Companion.SystemCommands.CustomCommandDescriptor>? CustomCommands = null,
     // The hotkeys the tray app reports as events (integration 10.9.0+ builds an event entity from them).
     [property: JsonPropertyName("hotkeys")] IReadOnlyList<HASS.Agent.Companion.Configuration.HotkeyDescriptor>? Hotkeys = null,
-    // The outputs and microphones chosen for a volume and a mute entity of their own (integration 10.14.2+).
+    // The outputs and microphones chosen for a volume and a mute entity of their own (integration 10.15.0+).
     [property: JsonPropertyName("audio_devices")] IReadOnlyList<HASS.Agent.Companion.Media.AudioDeviceDescriptor>? AudioDevices = null);
