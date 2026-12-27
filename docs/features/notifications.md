@@ -123,8 +123,8 @@ Where a Windows notification appears is up to Windows; this setting does not cha
 
 **Window position** and **Window size**, below the monitor, decide where on that monitor the app's own window stands and how big it is:
 
-- **Position:** bottom right (the default, as before), bottom left, top right, top left, or the center of the monitor. Several open windows make a pile: upwards from the bottom, downwards from the top and from the center.
-- **Size:** normal (the default, as before), large (one and a half times) or extra large (twice). Everything grows with the window: the text, the picture, the fields and the buttons. A window that has no room on its monitor in the chosen size opens in the next smaller one.
+- **Position:** bottom right (the default, as before), bottom left, top right, top left, or the center of the monitor. Several open windows make a pile: upwards from the bottom, downwards from the top and from the center. The piles of two positions do not cover each other while the monitor has room: the later window stands beside the other pile.
+- **Size:** normal (the default, as before), large (one and a half times) or extra large (twice). Everything grows with the window: the text, the picture, the fields and the buttons. A window that has no room on its monitor in the chosen size opens in the next smaller one, and an open window that comes to a monitor with less room (its own was unplugged) shrinks the same way.
 
 A single notification can choose with `position` and `size`:
 

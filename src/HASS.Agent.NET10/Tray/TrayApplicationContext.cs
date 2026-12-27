@@ -649,6 +649,14 @@ internal sealed class TrayApplicationContext : ApplicationContext, INotification
         {
             forms[index].Location = places[index];
         }
+
+        // A window that came to a monitor with less room (its own was unplugged), or whose monitor
+        // lost room, may be too big for it now. It shrinks, and its change of size has the windows
+        // arranged once more.
+        foreach (var form in forms)
+        {
+            form.FitInto(Screen.FromControl(form).WorkingArea);
+        }
     }
 
     private static Icon LoadTrayIcon()

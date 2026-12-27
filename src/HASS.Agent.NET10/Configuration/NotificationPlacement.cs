@@ -73,6 +73,13 @@ internal static class NotificationSizes
         return All.Take(index + 1).Reverse().ToList();
     }
 
+    /// <summary>The next smaller size's factor for a window that is this many times the normal one, or null for the normal one.</summary>
+    public static double? NextSmaller(double factor)
+    {
+        var smaller = All.Select(Factor).Where(other => other < factor - 0.001).ToList();
+        return smaller.Count == 0 ? null : smaller.Max();
+    }
+
     /// <summary>Whether a window of this size has room on a monitor, with the gap it keeps from the edges.</summary>
     public static bool Fits(Size window, Rectangle area, int edge) =>
         window.Width + (2 * edge) <= area.Width && window.Height + (2 * edge) <= area.Height;

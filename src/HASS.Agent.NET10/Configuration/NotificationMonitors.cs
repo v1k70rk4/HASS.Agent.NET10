@@ -129,8 +129,9 @@ internal static class NotificationMonitors
     /// first one in the corner (or in the middle), the next ones further in: above it at the
     /// bottom, below it at the top and in the middle. A pile that is as high as the monitor goes on
     /// in a new column, further from the edge (to the right in the middle). Every position of a
-    /// monitor has a pile of its own. A window whose monitor is gone (a cable pulled out) stands on
-    /// the primary one.
+    /// monitor has a pile of its own, and a window that would stand on one of another pile stands
+    /// beside it instead, while the monitor has room for that. A window whose monitor is gone (a
+    /// cable pulled out) stands on the primary one.
     /// </summary>
     /// <param name="windows">The windows' monitors by their Windows name, their sizes, their distance from the side edge, and their positions (<see cref="NotificationPositions"/>).</param>
     /// <param name="screens">The monitors there are now, with their working areas; one is the primary.</param>
@@ -142,9 +143,8 @@ internal static class NotificationMonitors
         int bottom = 16,
         int gap = 12)
     {
-        // For each pile: how far its last column has got from where it starts, how far that column
-        // is from the first one, how wide its widest window is, and where the columns start.
-        var piles = new Dictionary<(string Screen, string Position), (int Offset, int Shift, int Width, int Start)>();
+        var piles = new Dictionary<(string Screen, string Position), Pile>();
+        var placed = new List<(string Screen, string Position, Rectangle Place)>(windows.Count);
         var places = new List<Point>(windows.Count);
         foreach (var (wanted, size, edge, asked) in windows)
         {
@@ -156,37 +156,140 @@ internal static class NotificationMonitors
 
             var area = screen.Area;
             var position = NotificationPositions.Normalize(asked);
-            var centered = position == NotificationPositions.Center;
             var key = ((screen.Name ?? string.Empty).ToUpperInvariant(), position);
             if (!piles.TryGetValue(key, out var pile))
             {
                 // In the middle the first window is the one in the middle; the others hang below it.
-                var start = centered ? Math.Max(0, (area.Height - size.Height) / 2) : bottom;
-                pile = (start, 0, 0, start);
+                var start = position == NotificationPositions.Center ? Math.Max(0, (area.Height - size.Height) / 2) : bottom;
+                pile = new Pile { Offset = start, Start = start, Right = area.Left };
             }
 
             if (pile.Width > 0 && size.Height + pile.Offset > area.Height)
             {
-                pile = (pile.Start, pile.Shift + pile.Width + gap, 0, pile.Start);
+                pile.NextColumn(gap);
             }
 
-            var x = position switch
-            {
-                NotificationPositions.BottomLeft or NotificationPositions.TopLeft => area.Left + edge + pile.Shift,
-                NotificationPositions.Center => area.Left + ((area.Width - size.Width) / 2) + pile.Shift,
-                _ => area.Right - size.Width - edge - pile.Shift
-            };
-            var y = position is NotificationPositions.BottomRight or NotificationPositions.BottomLeft
-                ? area.Bottom - size.Height - pile.Offset
-                : area.Top + pile.Offset;
-
             // Never outside the monitor, whatever the number of windows: the last ones overlap then.
-            places.Add(new Point(
-                Math.Max(area.Left, Math.Min(x, area.Right - size.Width)),
-                Math.Max(area.Top, Math.Min(y, area.Bottom - size.Height))));
-            piles[key] = (pile.Offset + size.Height + gap, pile.Shift, Math.Max(pile.Width, size.Width), pile.Start);
+            Rectangle On(Point spot) => new(
+                Math.Max(area.Left, Math.Min(spot.X, area.Right - size.Width)),
+                Math.Max(area.Top, Math.Min(spot.Y, area.Bottom - size.Height)),
+                size.Width,
+                size.Height);
+            Rectangle? InTheWay(Point spot)
+            {
+                var here = On(spot);
+                foreach (var other in placed)
+                {
+                    if (other.Screen == key.Item1 && other.Position != position && other.Place.IntersectsWith(here))
+                    {
+                        return other.Place;
+                    }
+                }
+
+                return null;
+            }
+
+            // A window of another position's pile is there already: on in a column beside it, as
+            // far as the monitor reaches. When that does not get it clear of the other pile, the
+            // window stands where its own pile has it, over the other.
+            var spot = pile.Spot(area, size, edge, position);
+            var own = pile.Copy();
+            for (var tries = 0; InTheWay(spot) is { } blocker; tries++)
+            {
+                pile.ColumnBeside(blocker, area, edge, position, gap);
+                var beside = pile.Spot(area, size, edge, position);
+                if (tries >= placed.Count || On(beside).Location == On(spot).Location)
+                {
+                    pile = own;
+                    spot = pile.Spot(area, size, edge, position);
+                    break;
+                }
+
+                spot = beside;
+            }
+
+            var place = On(spot);
+            places.Add(place.Location);
+            placed.Add((key.Item1, position, place));
+            pile.Offset += size.Height + gap;
+            pile.Width = Math.Max(pile.Width, size.Width);
+            pile.Right = Math.Max(pile.Right, spot.X + size.Width);
+            piles[key] = pile;
         }
 
         return places;
+    }
+
+    /// <summary>The windows of one position on one monitor, as far as they have been placed.</summary>
+    private sealed class Pile
+    {
+        /// <summary>How far the last column has got from where the columns start.</summary>
+        public int Offset;
+
+        /// <summary>Where the columns start: the gap from the top or the bottom, or what puts the first window in the middle.</summary>
+        public int Start;
+
+        /// <summary>How far the last column is from the first one's place at the side edge.</summary>
+        public int Shift;
+
+        /// <summary>The widest window of the last column.</summary>
+        public int Width;
+
+        /// <summary>In the middle: where a column after the first one begins. The first one's windows stand in the middle each.</summary>
+        public int? Left;
+
+        /// <summary>In the middle: where the widest window of the last column ends.</summary>
+        public int Right;
+
+        public Pile Copy() => (Pile)MemberwiseClone();
+
+        public Point Spot(Rectangle area, Size size, int edge, string position)
+        {
+            var x = position switch
+            {
+                NotificationPositions.BottomLeft or NotificationPositions.TopLeft => area.Left + edge + Shift,
+                NotificationPositions.Center => Left ?? area.Left + ((area.Width - size.Width) / 2),
+                _ => area.Right - size.Width - edge - Shift
+            };
+            var y = position is NotificationPositions.BottomRight or NotificationPositions.BottomLeft
+                ? area.Bottom - size.Height - Offset
+                : area.Top + Offset;
+            return new Point(x, y);
+        }
+
+        /// <summary>The column is full: the next one, further from the edge, or to the right of it in the middle.</summary>
+        public void NextColumn(int gap)
+        {
+            // Past the widest window of the column, however wide the next one is.
+            Left = Right + gap;
+            Shift += Width + gap;
+            Begin();
+        }
+
+        /// <summary>A column beside a window of another pile that stands in the way.</summary>
+        public void ColumnBeside(Rectangle blocker, Rectangle area, int edge, string position, int gap)
+        {
+            switch (position)
+            {
+                case NotificationPositions.BottomLeft or NotificationPositions.TopLeft:
+                    Shift = blocker.Right + gap - (area.Left + edge);
+                    break;
+                case NotificationPositions.Center:
+                    Left = blocker.Right + gap;
+                    break;
+                default:
+                    Shift = area.Right - edge - blocker.Left + gap;
+                    break;
+            }
+
+            Begin();
+        }
+
+        private void Begin()
+        {
+            Offset = Start;
+            Width = 0;
+            Right = Left ?? Right;
+        }
     }
 }

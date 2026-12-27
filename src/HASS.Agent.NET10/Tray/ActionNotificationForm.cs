@@ -31,7 +31,7 @@ internal sealed class ActionNotificationForm : Form
     private readonly System.Windows.Forms.Timer _timer = new();
     private readonly List<(string Id, TextBox Box)> _inputs = [];
     private readonly Image? _image;
-    private readonly double _zoom;
+    private double _zoom;
     private Button? _firstAction;
 
     /// <summary>
@@ -173,6 +173,57 @@ internal sealed class ActionNotificationForm : Form
         }
 
         ClientSize = new Size((int)Math.Round(LogicalWidth * _zoom * e.DeviceDpiNew / 96.0), Scaled(height));
+        Invalidate();
+    }
+
+    /// <summary>
+    /// The window is on a monitor it has no room on in its size (its own was unplugged, or the
+    /// taskbar took room): it shrinks to the next smaller size that has room, as a new window
+    /// would open in. The same window with what was typed into it; it never grows back.
+    /// </summary>
+    /// <returns>Whether the window changed its size.</returns>
+    public bool FitInto(Rectangle area)
+    {
+        var changed = false;
+        while (!NotificationSizes.Fits(Size, area, Edge) && NotificationSizes.NextSmaller(_zoom) is { } smaller)
+        {
+            Rescale(smaller / _zoom);
+            _zoom = smaller;
+            ClientSize = new Size(D(LogicalWidth), ClientSize.Height);
+            changed = true;
+        }
+
+        return changed;
+    }
+
+    // Everything in the window, with its letters, this many times its size now. The sizes the
+    // fonts have now are what is multiplied: Windows may have scaled them to the monitor already.
+    private void Rescale(double factor)
+    {
+        int Scaled(int value) => (int)Math.Round(value * factor);
+        static Font Sized(Font font, double by) => new(font.FontFamily, (float)(font.Size * by), font.Style, font.Unit);
+
+        var height = ClientSize.Height;
+        var controls = Controls.Cast<Control>().ToList();
+        var bounds = controls.Select(control => control.Bounds).ToList();
+        // Those with a font of their own; the others follow the window's.
+        var own = controls.Where(control => !ReferenceEquals(control.Font, Font)).ToList();
+
+        SuspendLayout();
+        Font = Sized(Font, factor);
+        foreach (var control in own)
+        {
+            control.Font = Sized(control.Font, factor);
+        }
+
+        for (var index = 0; index < controls.Count; index++)
+        {
+            var was = bounds[index];
+            controls[index].Bounds = new Rectangle(Scaled(was.X), Scaled(was.Y), Scaled(was.Width), Scaled(was.Height));
+        }
+
+        ClientSize = new Size(Scaled(ClientSize.Width), Scaled(height));
+        ResumeLayout(false);
         Invalidate();
     }
 

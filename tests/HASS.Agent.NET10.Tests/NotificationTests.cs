@@ -383,6 +383,68 @@ public class NotificationMonitorTests
         Assert.Equal([new Point(1504, 824), new Point(16, 16), new Point(1504, 712)], places);
     }
 
+    [Fact]
+    public void A_column_in_the_middle_begins_where_the_one_before_it_ends()
+    {
+        // On the right monitor (2560 x 1440, from 1920): a normal window and one twice its size,
+        // which does not fit below it. The wide one stands to the right of the narrow one with
+        // the gap between them, not over it.
+        var places = NotificationMonitors.Arrange(
+            [(Right, new Size(420, 300), 16, NotificationPositions.Center), (Right, new Size(840, 600), 16, NotificationPositions.Center)],
+            Two);
+        Assert.Equal([new Point(2990, 570), new Point(3422, 570)], places);
+
+        // And the other way round: the narrow one past the wide one.
+        places = NotificationMonitors.Arrange(
+            [(Right, new Size(840, 600), 16, NotificationPositions.Center), (Right, new Size(420, 500), 16, NotificationPositions.Center)],
+            Two);
+        Assert.Equal([new Point(2780, 420), new Point(3632, 420)], places);
+
+        // With no room to its right the column is on the monitor all the same.
+        places = NotificationMonitors.Arrange(
+            [(Left, new Size(420, 300), 16, NotificationPositions.Center), (Left, new Size(840, 600), 16, NotificationPositions.Center)],
+            Two);
+        Assert.Equal([new Point(750, 370), new Point(1080, 370)], places);
+    }
+
+    [Fact]
+    public void A_window_that_would_stand_on_another_piles_window_stands_beside_it()
+    {
+        // Three at the bottom right reach up to 100; the one at the top right would cover the
+        // third of them, so it stands a column further in. The pile that came first keeps its place.
+        var size = new Size(400, 300);
+        var places = NotificationMonitors.Arrange(
+            [(Left, size, 16, Corner), (Left, size, 16, Corner), (Left, size, 16, Corner), (Left, size, 16, NotificationPositions.TopRight)],
+            Two);
+        Assert.Equal([new Point(1504, 724), new Point(1504, 412), new Point(1504, 100), new Point(1092, 16)], places);
+
+        places = NotificationMonitors.Arrange(
+            [(Left, size, 16, NotificationPositions.TopRight), (Left, size, 16, Corner), (Left, size, 16, Corner), (Left, size, 16, Corner)],
+            Two);
+        Assert.Equal([new Point(1504, 16), new Point(1504, 724), new Point(1504, 412), new Point(1092, 724)], places);
+
+        // The one in the middle and one from the left edge that reaches it: the later one goes beside.
+        places = NotificationMonitors.Arrange(
+            [(Left, new Size(900, 300), 16, NotificationPositions.TopLeft), (Left, new Size(400, 900), 16, NotificationPositions.Center)],
+            Two);
+        Assert.Equal([new Point(16, 16), new Point(928, 70)], places);
+    }
+
+    [Fact]
+    public void With_no_room_beside_the_other_pile_the_window_stands_where_its_own_pile_has_it()
+    {
+        // Two windows more than half the monitor wide and high: there is no column beside either.
+        var size = new Size(1000, 600);
+        var places = NotificationMonitors.Arrange([(Left, size, 16, NotificationPositions.TopRight), (Left, size, 16, Corner)], Two);
+
+        Assert.Equal([new Point(904, 16), new Point(904, 424)], places);
+
+        // A wide one that has no whole column beside the other, but is clear of it at the edge of
+        // the monitor: there, not over it.
+        places = NotificationMonitors.Arrange([(Left, new Size(400, 300), 16, Corner), (Left, new Size(1500, 800), 16, NotificationPositions.TopRight)], Two);
+        Assert.Equal([new Point(1504, 724), new Point(0, 16)], places);
+    }
+
     [Theory]
     [InlineData(NotificationPositions.TopLeft)]
     [InlineData(NotificationPositions.BottomLeft)]
@@ -476,6 +538,10 @@ public class NotificationPlacementTests
         Assert.Equal(["large", "normal"], NotificationSizes.FromDownwards("large"));
         Assert.Equal(["normal"], NotificationSizes.FromDownwards("normal"));
         Assert.Equal(["normal"], NotificationSizes.FromDownwards("huge"));
+
+        Assert.Equal(1.5, NotificationSizes.NextSmaller(2.0));
+        Assert.Equal(1.0, NotificationSizes.NextSmaller(1.5));
+        Assert.Null(NotificationSizes.NextSmaller(1.0));
 
         // Room is the monitor without the gap the window keeps on both sides.
         var area = new Rectangle(1920, 0, 1920, 1040);
@@ -580,6 +646,53 @@ public class NotificationPlacementTests
             Assert.Equal(normal.Size, Opened(new Size(large.Width, large.Height - 1)));
             // No room even for the normal one: that one all the same.
             Assert.Equal(normal.Size, Opened(new Size(100, 100)));
+        });
+    }
+
+    [Fact]
+    public void An_open_window_shrinks_to_the_size_its_new_monitor_has_room_for_and_keeps_what_was_typed()
+    {
+        Assert.SkipUnless(Screen.PrimaryScreen is not null, "This session has no screen.");
+        OnAWindowThread(() =>
+        {
+            var screen = Screen.PrimaryScreen!;
+            using var normal = Window(screen, 1.0);
+            using var large = Window(screen, 1.5);
+            using var window = Window(screen, 2.0);
+            var typed = window.Controls.OfType<TextBox>().Single();
+            typed.Text = "Leave it at the door";
+            var extra = window.Size;
+
+            // Room for a window a little bigger than this one, with its gap on both sides.
+            Rectangle RoomFor(Size size) => new(screen.WorkingArea.Location, new Size(size.Width + (2 * window.Edge) + 8, size.Height + (2 * window.Edge) + 8));
+            void IsLike(Form other)
+            {
+                Assert.InRange(window.Width, other.Width - 2, other.Width + 2);
+                Assert.InRange(window.Height, other.Height - 8, other.Height + 8);
+                Assert.Equal(other.Controls.Count, window.Controls.Count);
+                for (var index = 0; index < other.Controls.Count; index++)
+                {
+                    Assert.Equal(other.Controls[index].Font.SizeInPoints, window.Controls[index].Font.SizeInPoints, 0.3);
+                    Assert.InRange(window.Controls[index].Left, other.Controls[index].Left - 3, other.Controls[index].Left + 3);
+                    Assert.InRange(window.Controls[index].Width, other.Controls[index].Width - 3, other.Controls[index].Width + 3);
+                }
+            }
+
+            // Room enough: nothing changes.
+            Assert.False(window.FitInto(RoomFor(extra)));
+            Assert.Equal(extra, window.Size);
+
+            // Room for the large one only, then for the normal one only; never smaller than that.
+            Assert.True(window.FitInto(RoomFor(large.Size)));
+            IsLike(large);
+            Assert.False(window.FitInto(RoomFor(large.Size)));
+            Assert.True(window.FitInto(RoomFor(normal.Size)));
+            IsLike(normal);
+            Assert.False(window.FitInto(new Rectangle(0, 0, 100, 100)));
+            IsLike(normal);
+
+            Assert.Equal("Leave it at the door", window.Controls.OfType<TextBox>().Single().Text);
+            Assert.Same(typed, window.Controls.OfType<TextBox>().Single());
         });
     }
 
