@@ -20,6 +20,10 @@ internal sealed class IdleActivityTracker
         _mouseY = mouseY.GetValueOrDefault();
     }
 
+    // Windows may silently remove low-level hooks when their message thread stalls.
+    internal bool ObservationMayHaveStalled =>
+        _controllerConnected && _ticks() - Interlocked.Read(ref _lastControllerPoll) > 1000;
+
     internal void RestartObservation() => RecordActivity();
 
     internal void KeyboardInput() => RecordActivity();

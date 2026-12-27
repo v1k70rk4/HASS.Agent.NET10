@@ -66,6 +66,11 @@ internal sealed class UserActivityMonitor : IDisposable
     private void PollControllers()
     {
         bool connected = false, active = false;
+        if (_activity.ObservationMayHaveStalled)
+        {
+            RemoveHooks();
+            _hooksAttempted = false;
+        }
         if (!_enabled())
         {
             RemoveHooks();

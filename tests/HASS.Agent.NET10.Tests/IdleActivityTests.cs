@@ -97,6 +97,22 @@ public sealed class IdleActivityTests
     }
 
     [Fact]
+    public void A_stalled_observer_requires_fresh_hooks_and_a_new_idle_window()
+    {
+        long now = 0;
+        var tracker = new IdleActivityTracker(() => now);
+        tracker.ControllerPoll(true, false);
+        now = 1000;
+        Assert.False(tracker.ObservationMayHaveStalled);
+        now++;
+        Assert.True(tracker.ObservationMayHaveStalled);
+        tracker.RestartObservation();
+        tracker.ControllerPoll(true, false);
+        Assert.False(tracker.ObservationMayHaveStalled);
+        Assert.Equal(0L, tracker.ReadSeconds(0, true));
+    }
+
+    [Fact]
     public void Unavailable_native_counter_is_not_invented_when_observation_is_unavailable()
     {
         var tracker = new IdleActivityTracker(() => 0);
