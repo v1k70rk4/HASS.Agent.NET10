@@ -4,9 +4,9 @@ namespace HASS.Agent.Companion.Media;
 
 /// <summary>
 /// An audio device whose volume and mute Home Assistant gets entities of their own for: an output
-/// or a microphone, by its Windows id, with the name it had. As <see cref="AudioDeviceChoice"/>:
-/// the id is the device while Windows knows it, and the name decides only for an id Windows
-/// does not have at all.
+/// or a microphone, by its Windows id, with the name it had. The id alone is the device: the
+/// name is what the entities are called, and never picks another device. So a list brought
+/// from another PC names devices that are not there, until they are ticked again.
 /// </summary>
 internal sealed record AudioLevelDevice(string Id, string Name, string Kind)
 {
@@ -74,14 +74,26 @@ internal static class AudioLevelDevices
             : devices.FirstOrDefault(device => string.Equals(device.Id, wanted, StringComparison.OrdinalIgnoreCase));
     }
 
+    /// <summary>
+    /// What the settings window saves: the devices that were saved and are still ticked, in the
+    /// order they were saved in, then the newly ticked ones. A window in which nothing was
+    /// ticked or unticked so saves the list as it was, whatever order it shows the devices in,
+    /// and the save does not count as a change of the list.
+    /// </summary>
+    public static List<AudioLevelDevice> InSavedOrder(IReadOnlyList<AudioLevelDevice> saved, IReadOnlyList<AudioLevelDevice> ticked)
+    {
+        var kept = saved.Where(device => Chosen(ticked, device.Id) is not null).ToList();
+        kept.AddRange(ticked.Where(device => Chosen(saved, device.Id) is null));
+        return kept;
+    }
+
     /// <summary>A row of the list in the settings window.</summary>
     internal sealed record Row(AudioLevelDevice Device, string Label, bool Ticked);
 
     /// <summary>
     /// The rows of the settings window: the outputs that are there, then the microphones, then
     /// the chosen devices that are not there now, which stay ticked with a note. A chosen device
-    /// is the one of its id, or, for an id that is not there, the one of its name and kind when
-    /// no other chosen device has that one's id.
+    /// is the one of its id and of nothing else, whatever another device is called.
     /// </summary>
     /// <param name="outputText">"Output: {0}"</param>
     /// <param name="inputText">"Microphone: {0}"</param>
@@ -100,12 +112,8 @@ internal static class AudioLevelDevices
         {
             foreach (var endpoint in endpoints)
             {
-                var ofKind = chosen.Where(device => device.Kind == kind).ToList();
-                var match = ofKind.FirstOrDefault(device => string.Equals(device.Id, endpoint.Id, StringComparison.OrdinalIgnoreCase))
-                    ?? ofKind.FirstOrDefault(device =>
-                        !found.Contains(device) &&
-                        string.Equals(device.Name, endpoint.Name, StringComparison.OrdinalIgnoreCase) &&
-                        !endpoints.Any(other => string.Equals(other.Id, device.Id, StringComparison.OrdinalIgnoreCase)));
+                var match = chosen.FirstOrDefault(device =>
+                    device.Kind == kind && string.Equals(device.Id, endpoint.Id, StringComparison.OrdinalIgnoreCase));
                 if (match is not null)
                 {
                     found.Add(match);

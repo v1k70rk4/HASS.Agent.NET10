@@ -13,6 +13,7 @@ namespace HASS.Agent.Companion.Tests;
 /// setting, the list of the settings window, what is sent, and, on a PC that has an output, the
 /// read of a real device. The tests that change a volume run only with HASS_AGENT_AUDIO_TESTS=1.
 /// </summary>
+[Collection(AudioDeviceCollection.Name)]
 public sealed class AudioLevelDeviceTests
 {
     private const string SpeakersId = "{0.0.0.00000000}.{aaaa}";
@@ -125,23 +126,57 @@ public sealed class AudioLevelDeviceTests
     }
 
     [Fact]
-    public void A_device_chosen_on_another_pc_is_the_one_of_its_name_here()
+    public void A_device_is_its_id_and_never_another_one_of_its_name()
     {
         // Settings brought from another PC: the id is not one of this PC's, the name and the kind are.
         var brought = new AudioLevelDevice("{0.0.0.00000000}.{from-elsewhere}", "Speakers (Realtek)", AudioLevelDevice.Output);
-        AudioEndpoint[] outputs = [new(SpeakersId, "Speakers (Realtek)")];
-        AudioEndpoint[] inputs = [new("{0.0.1.00000000}.{eeee}", "Speakers (Realtek)")];
 
-        var rows = AudioLevelDevices.Rows(outputs, inputs, [brought], "Output: {0}", "Microphone: {0}", "(not connected)");
+        var rows = AudioLevelDevices.Rows([new(SpeakersId, "Speakers (Realtek)")], [], [brought], "Output: {0}", "Microphone: {0}", "(not connected)");
 
-        // The output of that name is it, kept as chosen; the microphone of the same name is not.
-        Assert.Equal([("Output: Speakers (Realtek)", true), ("Microphone: Speakers (Realtek)", false)], rows.Select(row => (row.Label, row.Ticked)));
-        Assert.Same(brought, rows[0].Device);
+        // The output of that name was not chosen: it is there to be ticked, and the brought one is away.
+        Assert.Equal(
+            [("Output: Speakers (Realtek)", false), ("Output: Speakers (Realtek) (not connected)", true)],
+            rows.Select(row => (row.Label, row.Ticked)));
+        Assert.Equal(new AudioLevelDevice(SpeakersId, "Speakers (Realtek)", AudioLevelDevice.Output), rows[0].Device);
+        Assert.Same(brought, rows[1].Device);
 
-        // But a device whose own id is there is that one, whatever another one is called.
+        // A device whose own id is there is that one, whatever it or another one is called now.
         var renamed = Speakers with { Name = "TV (HDMI)" };
         rows = AudioLevelDevices.Rows([new(SpeakersId, "Speakers (Realtek)"), new("{0.0.0.00000000}.{dddd}", "TV (HDMI)")], [], [renamed], "{0}", "{0}", "(away)");
         Assert.Equal([("Speakers (Realtek)", true), ("TV (HDMI)", false)], rows.Select(row => (row.Label, row.Ticked)));
+
+        // And an output is no microphone, even under one id.
+        rows = AudioLevelDevices.Rows([], [new(SpeakersId, "Line in")], [Speakers], "Output: {0}", "Microphone: {0}", "(away)");
+        Assert.Equal([("Microphone: Line in", false), ("Output: Speakers (Realtek) (away)", true)], rows.Select(row => (row.Label, row.Ticked)));
+    }
+
+    [Fact]
+    public void A_save_keeps_the_saved_order_and_adds_the_newly_ticked_last()
+    {
+        // The window shows the outputs first; the list was saved with the microphone first.
+        Assert.Equal([Microphone, Speakers], AudioLevelDevices.InSavedOrder([Microphone, Speakers], [Speakers, Microphone]));
+        // One unticked, one newly ticked.
+        Assert.Equal([Speakers, Headset], AudioLevelDevices.InSavedOrder([Microphone, Speakers], [Headset, Speakers]));
+        // A saved device stays as it was saved, not as the window has it.
+        Assert.Same(Speakers, Assert.Single(AudioLevelDevices.InSavedOrder([Speakers], [Speakers with { Name = "Another name" }])));
+        Assert.Empty(AudioLevelDevices.InSavedOrder([Speakers], []));
+    }
+
+    [Fact]
+    public void A_save_that_switches_the_sensors_on_or_off_makes_the_connection_again()
+    {
+        var settings = new CompanionSettings { MqttNotificationsEnabled = true, MqttMediaPlayerEnabled = true, MqttButtonsEnabled = true };
+
+        Assert.True(Mqtt.MqttCompanionService.StartedAsTheSettingsAsk(true, true, true, systemSensors: true, settings, systemSensorsWanted: true));
+        Assert.True(Mqtt.MqttCompanionService.StartedAsTheSettingsAsk(true, true, true, systemSensors: false, settings, systemSensorsWanted: false));
+        // Connected with the sensors off and now they are on: told to Home Assistant alone,
+        // the sensors and the chosen audio devices would be announced and never send a value.
+        Assert.False(Mqtt.MqttCompanionService.StartedAsTheSettingsAsk(true, true, true, systemSensors: false, settings, systemSensorsWanted: true));
+        Assert.False(Mqtt.MqttCompanionService.StartedAsTheSettingsAsk(true, true, true, systemSensors: true, settings, systemSensorsWanted: false));
+        // As before: what the connection listens to.
+        Assert.False(Mqtt.MqttCompanionService.StartedAsTheSettingsAsk(false, true, true, true, settings, true));
+        Assert.False(Mqtt.MqttCompanionService.StartedAsTheSettingsAsk(true, false, true, true, settings, true));
+        Assert.False(Mqtt.MqttCompanionService.StartedAsTheSettingsAsk(true, true, false, true, settings, true));
     }
 
     [Fact]
@@ -266,6 +301,24 @@ public sealed class AudioLevelDeviceTests
     }
 
     [Fact]
+    public void A_chosen_id_that_is_not_there_is_not_the_device_of_the_same_name()
+    {
+        var output = TheDefault(DataFlow.Render);
+        Assert.SkipUnless(output is not null, "This PC has no audio output device.");
+        using var log = NewLog();
+        // As settings brought from another PC name it: this PC's name, an id that is not this PC's.
+        var brought = output! with { Id = "{0.0.0.00000000}.{00000000-0000-0000-0000-000000000000}" };
+        using var theRealOne = new AudioEndpointService(log, null, () => [output]);
+        using var audio = new AudioEndpointService(log, null, () => [brought]);
+        var now = Assert.Single(theRealOne.GetDeviceLevels()!);
+
+        Assert.Empty(audio.GetDeviceLevels()!);
+        // Asked for what the real one is at already, so a wrong pick would change nothing on this PC.
+        Assert.False(audio.SetDeviceVolume(brought.Id, now.Volume));
+        Assert.False(audio.SetDeviceMuted(brought.Id, now.Muted));
+    }
+
+    [Fact]
     public void A_chosen_device_that_is_there_has_a_level_and_one_that_is_not_has_none()
     {
         var output = TheDefault(DataFlow.Render);
@@ -332,4 +385,16 @@ public sealed class AudioLevelDeviceTests
 
         Assert.Equal(before, audio.GetDeviceLevels()!.Single());
     }
+}
+
+/// <summary>
+/// The tests that change the volume or the mute of a real device for a moment (only with
+/// HASS_AGENT_AUDIO_TESTS=1) put it back when they are done. Two of them at once would read
+/// each other's changed value and put that back, so the classes that have such tests run
+/// one after the other.
+/// </summary>
+[CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class AudioDeviceCollection
+{
+    public const string Name = "Audio device changes";
 }

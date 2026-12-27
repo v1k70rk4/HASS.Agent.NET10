@@ -1136,7 +1136,8 @@ internal sealed class AudioEndpointService : IDisposable
             StopFollowingLevel(device.Id);
         }
 
-        var open = FindOutput(_enumerator, new AudioDeviceChoice(device.Id, device.Name), device.IsInput ? DataFlow.Capture : DataFlow.Render);
+        // By its id alone: a device of the same name is another device, and was not chosen.
+        var (_, open) = OutputById(_enumerator, device.Id, device.IsInput ? DataFlow.Capture : DataFlow.Render);
         if (open is null)
         {
             return null;

@@ -4544,7 +4544,7 @@ internal sealed class MainForm : Form
         // The row's own choice: for the one the settings had, that is the choice as it was read,
         // so a save of something else does not write this device anew.
         _settings.VolumeDevice = (_volumeDevice.SelectedItem as OutputDeviceItem)?.Choice;
-        _settings.AudioLevelDevices = AudioLevelDevices.Normalize(ChosenLevelDevices());
+        _settings.AudioLevelDevices = AudioLevelDevices.Normalize(AudioLevelDevices.InSavedOrder(_settings.AudioLevelDevices, ChosenLevelDevices()));
         _settings.AnnouncementVolumeEnabled = _announceVolumeEnabled.Checked;
         _settings.AnnouncementVolume = (int)_announceVolume.Value;
         _settings.AnnouncementPausesMedia = _announcePausesMedia.Checked;

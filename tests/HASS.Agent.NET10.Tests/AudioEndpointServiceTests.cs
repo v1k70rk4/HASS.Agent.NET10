@@ -11,6 +11,7 @@ namespace HASS.Agent.Companion.Tests;
 /// Reading changes nothing. The tests that change something, the mute or a volume for a moment, run
 /// only when they are asked for: set HASS_AGENT_AUDIO_TESTS=1.
 /// </summary>
+[Collection(AudioDeviceCollection.Name)]
 public sealed class AudioEndpointServiceTests
 {
     [Fact]

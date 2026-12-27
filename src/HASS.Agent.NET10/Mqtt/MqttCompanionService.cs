@@ -146,6 +146,7 @@ internal sealed class MqttCompanionService : IDisposable
     private bool _subscribedNotifications;
     private bool _subscribedMediaPlayer;
     private bool _subscribedButtons;
+    private bool _startedSystemSensors;
 
     public MqttCompanionService(
         CompanionSettings settings,
@@ -236,10 +237,36 @@ internal sealed class MqttCompanionService : IDisposable
             || _connectedHaApiEnabled != _settings.HaApiEnabled
             || _connectedHaApiUrl != _settings.HaApiUrl
             || _connectedHaApiToken != _settings.GetHaApiToken()
-            || _subscribedNotifications != _settings.MqttNotificationsEnabled
-            || _subscribedMediaPlayer != _settings.MqttMediaPlayerEnabled
-            || _subscribedButtons != _settings.MqttButtonsEnabled;
+            || !StartedAsTheSettingsAsk(
+                _subscribedNotifications,
+                _subscribedMediaPlayer,
+                _subscribedButtons,
+                _startedSystemSensors,
+                _settings,
+                SystemSensorsWanted());
     }
+
+    /// <summary>
+    /// What a connection listens to, and whether the sensors go out on it, is decided when it
+    /// is made. A save that changes one of those needs the connection made again: telling
+    /// Home Assistant of it alone would announce sensors (and the volume and mute of the
+    /// chosen audio devices, which go with them) that never send a value.
+    /// </summary>
+    internal static bool StartedAsTheSettingsAsk(
+        bool notifications,
+        bool mediaPlayer,
+        bool buttons,
+        bool systemSensors,
+        CompanionSettings settings,
+        bool systemSensorsWanted)
+    {
+        return notifications == settings.MqttNotificationsEnabled
+            && mediaPlayer == settings.MqttMediaPlayerEnabled
+            && buttons == settings.MqttButtonsEnabled
+            && systemSensors == systemSensorsWanted;
+    }
+
+    private bool SystemSensorsWanted() => ShouldPublishSystemSensors() && _systemMetricsService is not null;
 
     public async Task PublishNotificationActionAsync(string action, IReadOnlyDictionary<string, string>? input = null)
     {
@@ -1381,6 +1408,7 @@ internal sealed class MqttCompanionService : IDisposable
                 _subscribedNotifications = _settings.MqttNotificationsEnabled;
                 _subscribedMediaPlayer = _settings.MqttMediaPlayerEnabled;
                 _subscribedButtons = _settings.MqttButtonsEnabled;
+                _startedSystemSensors = SystemSensorsWanted();
 
                 connectionCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 
@@ -1397,7 +1425,7 @@ internal sealed class MqttCompanionService : IDisposable
                         connectionCts.Token));
                 }
 
-                if (ShouldPublishSystemSensors() && _systemMetricsService is not null)
+                if (_startedSystemSensors)
                 {
                     systemSensorsTask = RunSensorLoop(PublishSystemSensorsLoopAsync, connectionCts.Token);
                 }

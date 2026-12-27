@@ -64,7 +64,7 @@ The media player sets the volume of one device. For any other output, and for a 
 
 They follow the device whichever way it is changed, at the PC or from Home Assistant, and they work whether the device is the Windows default or not. Setting one does not change where the sound plays.
 
-- A device is kept by its Windows id, so another device of the same name is not taken for it. Its entities carry the name the device had when it was ticked.
+- A device is kept by its Windows id, so another device of the same name is never taken for it. Its entities carry the name the device had when it was ticked. Settings copied from another PC list that PC's devices as not connected: untick them and tick the devices of this PC.
 - While a ticked device is not connected, its entities are *unavailable*; they are back with the device. Unticking a device removes its entities.
 - No device is ticked by default: a PC can have a dozen of them.
 - The values go with the tray app's system sensors, so **System sensors — tray app** has to be ticked on the Capabilities page.
