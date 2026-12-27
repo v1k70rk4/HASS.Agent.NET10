@@ -70,14 +70,15 @@ internal sealed class MediaSessionService : IDisposable
             _publishThumbnail = publishThumbnail;
             // Not longer than a stop waits: a stop that had to wait for this one would clean up
             // after the next connection has started, and take what plays there with it.
-            _sessionManager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync()
+            var manager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync()
                 .AsTask(cancellationToken).WaitAsync(StopPatience, cancellationToken);
+            _sessionManager = manager;
 
             _cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             // The token, not the field: the worker must not depend on what _cts holds by the
             // time it gets to run.
             var token = _cts.Token;
-            _worker = Task.Run(() => MonitorAsync(token), CancellationToken.None);
+            _worker = Task.Run(() => MonitorAsync(manager, token), CancellationToken.None);
             _log.Info("Media session monitor started.");
         }
         finally
@@ -286,31 +287,54 @@ internal sealed class MediaSessionService : IDisposable
         StopAsync().GetAwaiter().GetResult();
     }
 
-    /// <summary>
-    /// Whether a round of the monitor that failed is worth a warning. A session that is just
-    /// closing can fail a call where it mostly answers with nothing, and the next round, two
-    /// seconds on, no longer sees it: one failure alone goes to the debug log. One that comes
-    /// again right after is warned of, once for as long as it lasts.
-    /// </summary>
-    internal static bool WarnsOfFailure(int failuresInARow) => failuresInARow == 2;
-
-    private async Task MonitorAsync(CancellationToken cancellationToken)
+    // A closing session can fail several reads in a burst. Warn once if the
+    // failures last two seconds, then stay quiet until a round succeeds.
+    internal sealed class FailureStreak
     {
-        var failures = 0;
+        private long? _firstFailure;
+        private bool _warned;
+
+        public bool ShouldWarn(long now)
+        {
+            _firstFailure ??= now;
+            if (_warned || now - _firstFailure.Value < 2000) return false;
+            _warned = true;
+            return true;
+        }
+
+        public void Reset()
+        {
+            _firstFailure = null;
+            _warned = false;
+        }
+    }
+
+    private async Task MonitorAsync(GlobalSystemMediaTransportControlsSessionManager manager, CancellationToken cancellationToken)
+    {
+        using var changes = new MediaSessionChanges(manager, _audioEndpoint, _log);
+        var change = MediaChange.Sessions;
+        long nextCoverCheck = 0;
+        var failures = new FailureStreak();
         while (!cancellationToken.IsCancellationRequested)
         {
             try
             {
+                changes.WatchSessions(change);
+                cancellationToken.ThrowIfCancellationRequested();
                 var message = await BuildStateMessageAsync();
                 // Stopped while Windows took its time: what is published from here on is the next monitor's.
                 cancellationToken.ThrowIfCancellationRequested();
                 if (_publishState is not null)
                 {
                     await _publishState(message);
+                    changes.Published();
                 }
 
-                if (_publishThumbnail is not null)
+                // A moving volume slider should neither read the artwork at every step
+                // nor keep the periodic check from ever happening.
+                if (_publishThumbnail is not null && (change != MediaChange.State || Environment.TickCount64 >= nextCoverCheck))
                 {
+                    nextCoverCheck = Environment.TickCount64 + 2000;
                     var session = GetCurrentSession();
                     // With the cover switched off "no artwork" goes out once, which takes the
                     // last cover off the card in Home Assistant.
@@ -331,14 +355,14 @@ internal sealed class MediaSessionService : IDisposable
                     }
                 }
 
-                failures = 0;
+                failures.Reset();
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 // With the kind and the place: this is a failure that comes once in a long while,
                 // and its message alone ("Object reference not set...") does not tell which call it was.
                 var failure = $"Unable to publish media state: {ExceptionPlace.Describe(ex)}";
-                if (WarnsOfFailure(++failures))
+                if (failures.ShouldWarn(Environment.TickCount64))
                 {
                     _log.Warning(failure);
                 }
@@ -348,7 +372,7 @@ internal sealed class MediaSessionService : IDisposable
                 }
             }
 
-            await Task.Delay(TimeSpan.FromSeconds(2), cancellationToken);
+            change = await changes.WaitAsync(cancellationToken);
         }
     }
 
