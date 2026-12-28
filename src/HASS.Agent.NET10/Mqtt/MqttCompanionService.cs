@@ -3103,7 +3103,7 @@ internal sealed class MqttCompanionService : IDisposable
         var device = DeviceOfCommand(_settings, serviceRole, command.Text);
         if (device is null)
         {
-            _log.Warning($"{commandName} received over {transport} for an audio device that is not chosen for Home Assistant in the tray app.");
+            _log.Warning($"{commandName} received over {transport} for an audio device that is not chosen for Home Assistant in the tray app, or while the tray app's system sensors are off.");
             return;
         }
 
@@ -3276,10 +3276,14 @@ internal sealed class MqttCompanionService : IDisposable
 
     // The device a set_device_volume or set_device_mute command is for. Only the tray app sets
     // one, and only a device that is chosen in the settings: the id in the command picks one of
-    // those, it does not name a device of the PC.
+    // those, it does not name a device of the PC. Like the other commands that belong to a
+    // sensor, it is honoured only while the tray app's sensors are on: with them off Home
+    // Assistant is told of no device, and has no entity to set one with.
     internal static Media.AudioLevelDevice? DeviceOfCommand(CompanionSettings settings, bool serviceRole, string? id)
     {
-        return serviceRole ? null : Media.AudioLevelDevices.Chosen(settings.AudioLevelDevices, id);
+        return serviceRole || !settings.MqttSystemSensorsEnabled
+            ? null
+            : Media.AudioLevelDevices.Chosen(settings.AudioLevelDevices, id);
     }
 
     private IReadOnlyList<HotkeyDescriptor> BuildHotkeyDescriptors()
