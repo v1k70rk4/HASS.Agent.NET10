@@ -35,7 +35,8 @@ internal sealed class MediaSessionService : IDisposable
 
     // What an announcement changed on the PC, kept until the announcement is over so that
     // it can be undone: the user's own volume and mute, and the session it paused.
-    private sealed record AnnouncementRestore(int Volume, bool Muted, GlobalSystemMediaTransportControlsSession? PausedSession);
+    // Raised: the outputs the announcement was made heard on, each with the user's own setting.
+    private sealed record AnnouncementRestore(List<AudioEndpointService.OutputLevel> Raised, GlobalSystemMediaTransportControlsSession? PausedSession);
     private AnnouncementRestore? _announcementRestore;
 
     /// <summary>An announcement starts (true) or is over (false): the Sendspin player is turned down meanwhile.</summary>
@@ -712,6 +713,19 @@ internal sealed class MediaSessionService : IDisposable
         return true;
     }
 
+    /// <summary>
+    /// Notes what an output was set to before an announcement raised it. The first reading of a
+    /// device is the user's own setting and stays: a later one, of an announcement that follows
+    /// before the first is over, is the raised one.
+    /// </summary>
+    internal static void RememberOutput(List<AudioEndpointService.OutputLevel> raised, AudioEndpointService.OutputLevel? before)
+    {
+        if (before is not null && !raised.Any(output => string.Equals(output.DeviceId, before.DeviceId, StringComparison.OrdinalIgnoreCase)))
+        {
+            raised.Add(before);
+        }
+    }
+
     // An announcement is meant to be heard: the PC is unmuted and set to the announcement
     // volume, and what was playing is paused when the user wants that. The first announcement
     // remembers the user's own volume and mute; one that follows before the first is over
@@ -740,9 +754,7 @@ internal sealed class MediaSessionService : IDisposable
                 }
             }
 
-            // The sound plays on the Windows default output, so that is the one to make heard,
-            // also when another device is chosen for the volume.
-            _announcementRestore = new AnnouncementRestore(_audioEndpoint.GetDefaultOutputVolume(), _audioEndpoint.GetDefaultOutputMuted(), paused);
+            _announcementRestore = new AnnouncementRestore([], paused);
 
             // Before the volume goes up: the Sendspin player would be as loud as the announcement.
             if (AnnouncementActiveChanged is { } ducking)
@@ -754,8 +766,11 @@ internal sealed class MediaSessionService : IDisposable
             }
         }
 
-        _audioEndpoint.SetDefaultOutputMuted(false);
-        _audioEndpoint.SetDefaultOutputVolume(_settings.AnnouncementVolume);
+        // The sound plays on the Windows default output, so that is the one to make heard, also
+        // when another device is chosen for the volume. Its own setting is kept with the device:
+        // the default can be another one by the time the announcement is over (a headset
+        // switched on), and what was the speakers' must not land on that.
+        RememberOutput(_announcementRestore.Raised, _audioEndpoint.RaiseDefaultOutput(_settings.AnnouncementVolume));
         _log.Info($"Announcement: volume set to {_settings.AnnouncementVolume}%" + (_announcementRestore.PausedSession is not null ? ", playing media paused." : "."));
     }
 
@@ -771,8 +786,14 @@ internal sealed class MediaSessionService : IDisposable
 
         try
         {
-            _audioEndpoint.SetDefaultOutputVolume(restore.Volume);
-            _audioEndpoint.SetDefaultOutputMuted(restore.Muted);
+            foreach (var output in restore.Raised)
+            {
+                if (!_audioEndpoint.RestoreOutput(output))
+                {
+                    _log.Info("Announcement over: an output it was made heard on is not there any more, so its volume could not be put back.");
+                }
+            }
+
             if (restore.PausedSession is not null)
             {
                 await restore.PausedSession.TryPlayAsync();
