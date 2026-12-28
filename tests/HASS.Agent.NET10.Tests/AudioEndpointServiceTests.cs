@@ -325,24 +325,97 @@ public sealed class AudioEndpointServiceTests
     }
 
     private static readonly AudioEndpointService.OutputLevel SpeakersAtTwenty = new("{0.0.0.00000000}.{speakers}", 20, false);
+    private static readonly AudioEndpointService.OutputLevel HeadsetAtThirtyFive = new("{0.0.0.00000000}.{headset}", 35, true);
+
+    /// <summary>A PC's outputs for an announcement: one is the default, and one may be gone.</summary>
+    private sealed class FakeOutputs
+    {
+        public Dictionary<string, AudioEndpointService.OutputLevel> Devices { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public string? Default { get; set; }
+        public HashSet<string> Gone { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public List<AudioEndpointService.OutputLevel> PutBack { get; } = [];
+
+        public AnnouncementOutputs Announcement() => new(Raise, Restore);
+
+        private AudioEndpointService.OutputLevel? Raise(int volume)
+        {
+            if (Default is null) return null;
+            // The id as Windows gives it at that moment.
+            var before = Devices[Default] with { DeviceId = Default };
+            Devices[Default] = before with { Volume = volume, Muted = false };
+            return before;
+        }
+
+        private bool Restore(AudioEndpointService.OutputLevel level)
+        {
+            PutBack.Add(level);
+            if (Gone.Contains(level.DeviceId)) return false;
+            Devices[level.DeviceId] = level;
+            return true;
+        }
+    }
 
     [Fact]
-    public void An_announcement_keeps_the_users_own_setting_of_each_output_it_raises()
+    public void After_an_announcement_each_output_has_what_the_user_had_on_it()
     {
-        var raised = new List<AudioEndpointService.OutputLevel>();
+        var pc = new FakeOutputs { Default = SpeakersAtTwenty.DeviceId };
+        pc.Devices[SpeakersAtTwenty.DeviceId] = SpeakersAtTwenty;
+        pc.Devices[HeadsetAtThirtyFive.DeviceId] = HeadsetAtThirtyFive;
+        var announcement = pc.Announcement();
 
-        MediaSessionService.RememberOutput(raised, SpeakersAtTwenty);
+        announcement.Raise(70);
         // A second announcement before the first is over reads the raised volume: not the user's.
-        MediaSessionService.RememberOutput(raised, SpeakersAtTwenty with { Volume = 70 });
-        MediaSessionService.RememberOutput(raised, SpeakersAtTwenty with { DeviceId = SpeakersAtTwenty.DeviceId.ToUpperInvariant(), Volume = 70 });
-        Assert.Equal([SpeakersAtTwenty], raised);
+        announcement.Raise(70);
+        // A headset is switched on and is the default now: the next one is made heard on that.
+        pc.Default = HeadsetAtThirtyFive.DeviceId;
+        announcement.Raise(70);
+        // The same device is the same device, however the letters of its id are written.
+        pc.Default = HeadsetAtThirtyFive.DeviceId.ToUpperInvariant();
+        announcement.Raise(70);
+        Assert.Equal(70, pc.Devices[SpeakersAtTwenty.DeviceId].Volume);
+        Assert.Equal((70, false), (pc.Devices[HeadsetAtThirtyFive.DeviceId].Volume, pc.Devices[HeadsetAtThirtyFive.DeviceId].Muted));
 
-        // The default became another device meanwhile (a headset switched on): it has a setting of its own.
-        var headset = new AudioEndpointService.OutputLevel("{0.0.0.00000000}.{headset}", 35, true);
-        MediaSessionService.RememberOutput(raised, headset);
-        // No default output at all: nothing was raised, nothing to put back.
-        MediaSessionService.RememberOutput(raised, null);
-        Assert.Equal([SpeakersAtTwenty, headset], raised);
+        Assert.Equal(0, announcement.PutBack());
+
+        // Each on its own device, once: the speakers' volume did not land on the headset.
+        Assert.Equal([SpeakersAtTwenty, HeadsetAtThirtyFive], pc.PutBack);
+        Assert.Equal(SpeakersAtTwenty, pc.Devices[SpeakersAtTwenty.DeviceId]);
+        Assert.Equal(HeadsetAtThirtyFive, pc.Devices[HeadsetAtThirtyFive.DeviceId]);
+
+        // Nothing is left to put back a second time.
+        Assert.Equal(0, announcement.PutBack());
+        Assert.Equal(2, pc.PutBack.Count);
+    }
+
+    [Fact]
+    public void An_output_that_is_gone_does_not_keep_the_others_from_getting_theirs_back()
+    {
+        var pc = new FakeOutputs { Default = SpeakersAtTwenty.DeviceId };
+        pc.Devices[SpeakersAtTwenty.DeviceId] = SpeakersAtTwenty;
+        pc.Devices[HeadsetAtThirtyFive.DeviceId] = HeadsetAtThirtyFive;
+        var announcement = pc.Announcement();
+        announcement.Raise(70);
+        pc.Default = HeadsetAtThirtyFive.DeviceId;
+        announcement.Raise(70);
+
+        // The speakers were unplugged before the announcement was over.
+        pc.Gone.Add(SpeakersAtTwenty.DeviceId);
+
+        Assert.Equal(1, announcement.PutBack());
+        Assert.Equal(HeadsetAtThirtyFive, pc.Devices[HeadsetAtThirtyFive.DeviceId]);
+        Assert.Equal(70, pc.Devices[SpeakersAtTwenty.DeviceId].Volume);
+    }
+
+    [Fact]
+    public void An_announcement_on_a_pc_without_an_output_has_nothing_to_put_back()
+    {
+        var pc = new FakeOutputs();
+        var announcement = pc.Announcement();
+
+        announcement.Raise(70);
+
+        Assert.Equal(0, announcement.PutBack());
+        Assert.Empty(pc.PutBack);
     }
 
     [Fact]
