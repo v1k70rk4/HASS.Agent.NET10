@@ -251,6 +251,25 @@ public sealed class AudioLevelDeviceTests
     }
 
     [Fact]
+    public void With_the_tray_apps_sensors_off_a_command_sets_no_device()
+    {
+        // Home Assistant is told of no device then and has no entity for one: a command that
+        // still comes (sent by hand, or by an automation of before) is not carried out.
+        var settings = new CompanionSettings { AudioLevelDevices = [Speakers, Microphone], MqttSystemSensorsEnabled = false };
+
+        Assert.Empty(Mqtt.MqttCompanionService.AudioDevicesFor(settings, settings.MqttSystemSensorsEnabled));
+        Assert.Null(Mqtt.MqttCompanionService.DeviceOfCommand(settings, serviceRole: false, MicrophoneId));
+        Assert.Null(Mqtt.MqttCompanionService.DeviceOfCommand(settings, serviceRole: false, SpeakersId));
+
+        // The service's own sensors are another switch, and no word on the tray app's devices.
+        settings.MqttServiceSystemSensorsEnabled = true;
+        Assert.Null(Mqtt.MqttCompanionService.DeviceOfCommand(settings, serviceRole: false, MicrophoneId));
+
+        settings.MqttSystemSensorsEnabled = true;
+        Assert.Equal(Microphone, Mqtt.MqttCompanionService.DeviceOfCommand(settings, serviceRole: false, MicrophoneId));
+    }
+
+    [Fact]
     public void The_tray_app_sends_the_levels_with_its_sensors_and_the_service_never_does()
     {
         using var log = NewLog();

@@ -35,7 +35,7 @@ internal sealed class MediaSessionService : IDisposable
 
     // What an announcement changed on the PC, kept until the announcement is over so that
     // it can be undone: the user's own volume and mute, and the session it paused.
-    private sealed record AnnouncementRestore(int Volume, bool Muted, GlobalSystemMediaTransportControlsSession? PausedSession);
+    private sealed record AnnouncementRestore(AnnouncementOutputs Outputs, GlobalSystemMediaTransportControlsSession? PausedSession);
     private AnnouncementRestore? _announcementRestore;
 
     /// <summary>An announcement starts (true) or is over (false): the Sendspin player is turned down meanwhile.</summary>
@@ -740,9 +740,9 @@ internal sealed class MediaSessionService : IDisposable
                 }
             }
 
-            // The sound plays on the Windows default output, so that is the one to make heard,
-            // also when another device is chosen for the volume.
-            _announcementRestore = new AnnouncementRestore(_audioEndpoint.GetDefaultOutputVolume(), _audioEndpoint.GetDefaultOutputMuted(), paused);
+            _announcementRestore = new AnnouncementRestore(
+                new AnnouncementOutputs(_audioEndpoint.RaiseDefaultOutput, _audioEndpoint.RestoreOutput),
+                paused);
 
             // Before the volume goes up: the Sendspin player would be as loud as the announcement.
             if (AnnouncementActiveChanged is { } ducking)
@@ -754,8 +754,9 @@ internal sealed class MediaSessionService : IDisposable
             }
         }
 
-        _audioEndpoint.SetDefaultOutputMuted(false);
-        _audioEndpoint.SetDefaultOutputVolume(_settings.AnnouncementVolume);
+        // The sound plays on the Windows default output, so that is the one to make heard, also
+        // when another device is chosen for the volume. Its own setting is kept with the device.
+        _announcementRestore.Outputs.Raise(_settings.AnnouncementVolume);
         _log.Info($"Announcement: volume set to {_settings.AnnouncementVolume}%" + (_announcementRestore.PausedSession is not null ? ", playing media paused." : "."));
     }
 
@@ -771,8 +772,11 @@ internal sealed class MediaSessionService : IDisposable
 
         try
         {
-            _audioEndpoint.SetDefaultOutputVolume(restore.Volume);
-            _audioEndpoint.SetDefaultOutputMuted(restore.Muted);
+            if (restore.Outputs.PutBack() > 0)
+            {
+                _log.Info("Announcement over: an output it was made heard on is not there any more, so its volume could not be put back.");
+            }
+
             if (restore.PausedSession is not null)
             {
                 await restore.PausedSession.TryPlayAsync();

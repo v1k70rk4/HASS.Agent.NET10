@@ -324,6 +324,203 @@ public sealed class AudioEndpointServiceTests
         Assert.Equal(1, chosen);
     }
 
+    private static readonly AudioEndpointService.OutputLevel SpeakersAtTwenty = new("{0.0.0.00000000}.{speakers}", 20, false);
+    private static readonly AudioEndpointService.OutputLevel HeadsetAtThirtyFive = new("{0.0.0.00000000}.{headset}", 35, true);
+
+    /// <summary>A PC's outputs for an announcement: one is the default, and one may be gone.</summary>
+    private sealed class FakeOutputs
+    {
+        public Dictionary<string, AudioEndpointService.OutputLevel> Devices { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public string? Default { get; set; }
+        public HashSet<string> Gone { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public List<AudioEndpointService.OutputLevel> PutBack { get; } = [];
+
+        public AnnouncementOutputs Announcement() => new(Raise, Restore);
+
+        private AudioEndpointService.OutputLevel? Raise(int volume)
+        {
+            if (Default is null) return null;
+            // The id as Windows gives it at that moment.
+            var before = Devices[Default] with { DeviceId = Default };
+            Devices[Default] = before with { Volume = volume, Muted = false };
+            return before;
+        }
+
+        private bool Restore(AudioEndpointService.OutputLevel level)
+        {
+            PutBack.Add(level);
+            if (Gone.Contains(level.DeviceId)) return false;
+            Devices[level.DeviceId] = level;
+            return true;
+        }
+    }
+
+    [Fact]
+    public void After_an_announcement_each_output_has_what_the_user_had_on_it()
+    {
+        var pc = new FakeOutputs { Default = SpeakersAtTwenty.DeviceId };
+        pc.Devices[SpeakersAtTwenty.DeviceId] = SpeakersAtTwenty;
+        pc.Devices[HeadsetAtThirtyFive.DeviceId] = HeadsetAtThirtyFive;
+        var announcement = pc.Announcement();
+
+        announcement.Raise(70);
+        // A second announcement before the first is over reads the raised volume: not the user's.
+        announcement.Raise(70);
+        // A headset is switched on and is the default now: the next one is made heard on that.
+        pc.Default = HeadsetAtThirtyFive.DeviceId;
+        announcement.Raise(70);
+        // The same device is the same device, however the letters of its id are written.
+        pc.Default = HeadsetAtThirtyFive.DeviceId.ToUpperInvariant();
+        announcement.Raise(70);
+        Assert.Equal(70, pc.Devices[SpeakersAtTwenty.DeviceId].Volume);
+        Assert.Equal((70, false), (pc.Devices[HeadsetAtThirtyFive.DeviceId].Volume, pc.Devices[HeadsetAtThirtyFive.DeviceId].Muted));
+
+        Assert.Equal(0, announcement.PutBack());
+
+        // Each on its own device, once: the speakers' volume did not land on the headset.
+        Assert.Equal([SpeakersAtTwenty, HeadsetAtThirtyFive], pc.PutBack);
+        Assert.Equal(SpeakersAtTwenty, pc.Devices[SpeakersAtTwenty.DeviceId]);
+        Assert.Equal(HeadsetAtThirtyFive, pc.Devices[HeadsetAtThirtyFive.DeviceId]);
+
+        // Nothing is left to put back a second time.
+        Assert.Equal(0, announcement.PutBack());
+        Assert.Equal(2, pc.PutBack.Count);
+    }
+
+    [Fact]
+    public void An_output_that_is_gone_does_not_keep_the_others_from_getting_theirs_back()
+    {
+        var pc = new FakeOutputs { Default = SpeakersAtTwenty.DeviceId };
+        pc.Devices[SpeakersAtTwenty.DeviceId] = SpeakersAtTwenty;
+        pc.Devices[HeadsetAtThirtyFive.DeviceId] = HeadsetAtThirtyFive;
+        var announcement = pc.Announcement();
+        announcement.Raise(70);
+        pc.Default = HeadsetAtThirtyFive.DeviceId;
+        announcement.Raise(70);
+
+        // The speakers were unplugged before the announcement was over.
+        pc.Gone.Add(SpeakersAtTwenty.DeviceId);
+
+        Assert.Equal(1, announcement.PutBack());
+        Assert.Equal(HeadsetAtThirtyFive, pc.Devices[HeadsetAtThirtyFive.DeviceId]);
+        Assert.Equal(70, pc.Devices[SpeakersAtTwenty.DeviceId].Volume);
+    }
+
+    [Fact]
+    public void An_announcement_on_a_pc_without_an_output_has_nothing_to_put_back()
+    {
+        var pc = new FakeOutputs();
+        var announcement = pc.Announcement();
+
+        announcement.Raise(70);
+
+        Assert.Equal(0, announcement.PutBack());
+        Assert.Empty(pc.PutBack);
+    }
+
+    [Fact]
+    public void An_output_that_is_not_there_gets_nothing_back_and_no_other_takes_it()
+    {
+        Assert.SkipUnless(HasDefaultOutput(), "This PC has no audio output device.");
+
+        using var log = NewLog();
+        using var audio = new AudioEndpointService(log);
+        var volume = audio.GetDefaultOutputVolume();
+        var muted = audio.GetDefaultOutputMuted();
+        try
+        {
+            // (An app that fell back to the default would change the PC's volume and mute here.)
+            Assert.False(audio.RestoreOutput(new AudioEndpointService.OutputLevel("{no-such-id}", volume >= 50 ? volume - 3 : volume + 3, !muted)));
+            Assert.Equal(volume, audio.GetDefaultOutputVolume());
+            Assert.Equal(muted, audio.GetDefaultOutputMuted());
+        }
+        finally
+        {
+            if (audio.GetDefaultOutputVolume() != volume) audio.SetDefaultOutputVolume(volume);
+            if (audio.GetDefaultOutputMuted() != muted) audio.SetDefaultOutputMuted(muted);
+        }
+    }
+
+    [Fact]
+    public void An_announcement_raises_the_default_output_and_puts_back_what_it_had()
+    {
+        Assert.SkipUnless(HasDefaultOutput(), "This PC has no audio output device.");
+        Assert.SkipUnless(
+            Environment.GetEnvironmentVariable("HASS_AGENT_AUDIO_TESTS") == "1",
+            "HASS_AGENT_AUDIO_TESTS is not set: this test changes the volume and the mute of the PC for a moment.");
+
+        using var log = NewLog();
+        using var enumerator = new MMDeviceEnumerator();
+        using var defaultDevice = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+        static int Read(MMDevice of) => Convert.ToInt32(Math.Round(of.AudioEndpointVolume.MasterVolumeLevelScalar * 100, 0));
+        var volume = Read(defaultDevice);
+        var muted = defaultDevice.AudioEndpointVolume.Mute;
+        try
+        {
+            using var audio = new AudioEndpointService(log);
+            // Muted first, so that the announcement has something to undo there too.
+            defaultDevice.AudioEndpointVolume.Mute = true;
+            var target = volume >= 50 ? volume - 9 : volume + 9;
+
+            var before = audio.RaiseDefaultOutput(target);
+
+            Assert.Equal(new AudioEndpointService.OutputLevel(defaultDevice.ID, volume, true), before);
+            Assert.Equal(target, Read(defaultDevice));
+            Assert.False(defaultDevice.AudioEndpointVolume.Mute);
+
+            Assert.True(audio.RestoreOutput(before!));
+            Assert.Equal(volume, Read(defaultDevice));
+            Assert.True(defaultDevice.AudioEndpointVolume.Mute);
+        }
+        finally
+        {
+            defaultDevice.AudioEndpointVolume.MasterVolumeLevelScalar = volume / 100f;
+            defaultDevice.AudioEndpointVolume.Mute = muted;
+        }
+    }
+
+    [Fact]
+    public void What_an_announcement_raised_goes_back_on_that_device_whichever_is_the_default_by_then()
+    {
+        Assert.SkipUnless(HasDefaultOutput(), "This PC has no audio output device.");
+        var other = AnOutputThatIsNotTheDefault();
+        Assert.SkipUnless(other is not null, "This PC has one audio output device only.");
+        Assert.SkipUnless(
+            Environment.GetEnvironmentVariable("HASS_AGENT_AUDIO_TESTS") == "1",
+            "HASS_AGENT_AUDIO_TESTS is not set: this test changes the volume of an output device for a moment.");
+
+        using var log = NewLog();
+        using var enumerator = new MMDeviceEnumerator();
+        using var device = enumerator.GetDevice(other!.Id);
+        using var defaultDevice = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+        static int Read(MMDevice of) => Convert.ToInt32(Math.Round(of.AudioEndpointVolume.MasterVolumeLevelScalar * 100, 0));
+        var volume = Read(device);
+        var muted = device.AudioEndpointVolume.Mute;
+        var defaultVolume = Read(defaultDevice);
+        var defaultMuted = defaultDevice.AudioEndpointVolume.Mute;
+        try
+        {
+            using var audio = new AudioEndpointService(log);
+
+            // The announcement began while this device was the default, and another one is by its
+            // end. A value neither has now, so that it shows which of the two took it.
+            var target = new[] { volume + 7, volume - 7, volume + 13, volume - 13 }.First(value => value is >= 0 and <= 100 && value != defaultVolume);
+            Assert.True(audio.RestoreOutput(new AudioEndpointService.OutputLevel(other.Id, target, !muted)));
+
+            Assert.Equal(target, Read(device));
+            Assert.Equal(!muted, device.AudioEndpointVolume.Mute);
+            Assert.Equal(defaultVolume, Read(defaultDevice));
+            Assert.Equal(defaultMuted, defaultDevice.AudioEndpointVolume.Mute);
+        }
+        finally
+        {
+            device.AudioEndpointVolume.MasterVolumeLevelScalar = volume / 100f;
+            device.AudioEndpointVolume.Mute = muted;
+            defaultDevice.AudioEndpointVolume.MasterVolumeLevelScalar = defaultVolume / 100f;
+            defaultDevice.AudioEndpointVolume.Mute = defaultMuted;
+        }
+    }
+
     [Fact]
     public void No_choice_is_the_default_output()
     {

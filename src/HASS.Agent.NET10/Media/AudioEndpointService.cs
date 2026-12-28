@@ -532,6 +532,65 @@ internal sealed class AudioEndpointService : IDisposable
     /// <summary>Sets the mute of the Windows default output, whatever is chosen for the volume.</summary>
     public void SetDefaultOutputMuted(bool muted) => WriteMuted(muted, ofDefault: true);
 
+    /// <summary>What an output was set to, with the id of the device it was read from.</summary>
+    internal sealed record OutputLevel(string DeviceId, int Volume, bool Muted);
+
+    /// <summary>
+    /// Makes the Windows default output heard at this volume, and tells what it was set to before,
+    /// with its id. The read and the write are one step on one device: the default cannot become
+    /// another one between the two. Null when there is no default output, or it could not be set.
+    /// </summary>
+    public OutputLevel? RaiseDefaultOutput(int volume)
+    {
+        lock (_gate)
+        {
+            try
+            {
+                if (_disposed) return null;
+                using var device = GetDefaultDevice(DataFlow.Render);
+                var endpoint = device.AudioEndpointVolume;
+                var before = new OutputLevel(
+                    device.ID,
+                    Convert.ToInt32(Math.Round(endpoint.MasterVolumeLevelScalar * 100, 0)),
+                    endpoint.Mute);
+                endpoint.Mute = false;
+                endpoint.MasterVolumeLevelScalar = Math.Clamp(volume, 0, 100) / 100f;
+                RenderDeviceFound();
+                return before;
+            }
+            catch (Exception ex)
+            {
+                ReportRenderFailure("set the audio volume", ex);
+                return null;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Puts back what an output was set to, on that device and on no other, whichever one is the
+    /// Windows default by now. False when the device is not there any more.
+    /// </summary>
+    public bool RestoreOutput(OutputLevel level)
+    {
+        lock (_gate)
+        {
+            try
+            {
+                if (_disposed) return false;
+                using var device = OutputById(_enumerator, level.DeviceId).Active;
+                if (device is null) return false;
+                device.AudioEndpointVolume.MasterVolumeLevelScalar = Math.Clamp(level.Volume, 0, 100) / 100f;
+                device.AudioEndpointVolume.Mute = level.Muted;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                ReportRenderFailure("set the audio volume", ex);
+                return false;
+            }
+        }
+    }
+
     private void WriteVolume(int volume, bool ofDefault)
     {
         lock (_gate)
