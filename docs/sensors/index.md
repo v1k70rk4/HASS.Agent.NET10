@@ -86,7 +86,7 @@ Sensors with structured values list them as attributes, and any attribute can be
 
 The device publishes its online and offline state to Home Assistant: over MQTT with a **Last Will** message, over the HA API with a **heartbeat**. On a clean shutdown, a crash or a network loss, the entities turn **unavailable** in Home Assistant instead of keeping their last value. A sensor read by the service alone stays available while the service runs, with nobody logged in.
 
-From 10.15.0 the tray app and the service also say so themselves when the user signs out, Windows shuts down or the PC goes to sleep, and again when the PC wakes up: Home Assistant knows within a second or two. Before, over the HA API it found out only when the heartbeat was missing, 60 to 90 seconds later, and that is still how a crash or a power cut is noticed.
+From 10.15.0 the tray app also says so itself when the user signs out, Windows shuts down or the PC goes to sleep, and the service when Windows shuts down or the PC goes to sleep. Each says so again when the PC wakes up. Home Assistant knows within a second or two. After a sign-out the service runs on, and its sensors stay available. Before, over the HA API it found out only when the heartbeat was missing, 60 to 90 seconds later, and that is still how a crash or a power cut is noticed.
 
 ## In Home Assistant
 
