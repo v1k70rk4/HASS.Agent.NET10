@@ -2,9 +2,47 @@
 
 Every release of HASS.Agent .NET10, newest first. The downloads are on the [releases page](https://github.com/v1k70rk4/HASS.Agent.NET10/releases).
 
-## 10.15.0-beta.1
+## 10.15.0
 
-> **Beta.** Out on the beta channel: tick **Beta updates** under **About → Update settings** to be offered the beta, or take it from the [releases page](https://github.com/v1k70rk4/HASS.Agent.NET10/releases). The current stable release is **10.14.1**, below.
+A bigger release: each audio device you choose gets a volume and a mute of its own in Home Assistant, the app's own notification window opens on the monitor, at the position and in the size you want, and Home Assistant knows at once when the PC shuts down, signs out or goes to sleep. With them the media player in Home Assistant follows the PC right away, and after a sleep the app finds its way back to Home Assistant over the HA API. Built on .NET 10.0.16, as 10.14.1. Works with the Home Assistant integration **10.6.7** or newer; the volume and mute entities, and the notification fields of their own, need the integration **10.15.0**, out at the same time. Signed release.
+
+**Audio and the media player**
+
+- **New: a volume and a mute in Home Assistant for the audio devices you choose.** The media player sets the volume of one output. For any other output, and for a microphone, tick the device under **Volume and mute in Home Assistant** on the **Media player** page: it gets a volume (`number`) and a mute (`switch`) entity of its own in Home Assistant, whether it is the Windows default or not. The entities follow the device whichever way it is changed, at the PC or from Home Assistant, and they are unavailable while the device is not connected. No device is ticked by default. Needs the tray app's system sensors and the integration 10.15.0. More in [Media player](docs/features/media-player.md#volume-and-mute-of-other-devices). Asked for in [#253](https://github.com/v1k70rk4/HASS.Agent.NET10/issues/253) by @Science4583, thank you!
+- **New: a volume device for the media player.** On a PC with several outputs in use, the Windows default is not always the one to turn up and down. **Volume device** on the **Media player** page chooses the output whose volume and mute the media player in Home Assistant works with: the Windows default, as before, or one of the PC's output devices. Nothing is re-routed: the default output of Windows stays what it was. The **Volume** and **Muted** sensors and the volume commands follow the same device. While the chosen device is not there (a headset unplugged, a TV switched off), the volume reads 0 and setting it does nothing: the app does not turn to another output in its place. The one exception is a device whose id Windows does not have at all, as in settings brought over from another PC: that one is looked up by its name, and the first active output of that name is used. An announcement still plays on the Windows default output. More in [Media player](docs/features/media-player.md#the-volume-device). Asked for in [#253](https://github.com/v1k70rk4/HASS.Agent.NET10/issues/253) by @Science4583, thank you!
+- **The media player in Home Assistant follows the PC at once.** A new track, play, pause and a volume change reach Home Assistant right away, where they took half a second to a second and a half before. The tray app acts on what Windows reports instead of waiting for its next round; the progress of a track alone still goes out at most once every two seconds. By @Tsuring in [#265](https://github.com/v1k70rk4/HASS.Agent.NET10/pull/265), thank you!
+- **Fixed: after an announcement the volume went back on the wrong device.** An announcement remembered the volume and the mute of the Windows default output, but not which device that was. If the default became another one before the announcement was over (a headset switched on), the new default got the old device's volume, and the old one stayed at the announcement's volume. The setting is kept with the device now, and put back on that device only.
+- **A media player that cannot start no longer takes the HA API connection down.** The sensors and the commands keep working without it, as they already did over MQTT.
+- **Sendspin: the log says the format of the stream.** The line about the output being opened names what comes from Music Assistant (the codec, the sample rate, the bits), and a new line says when that changes while the output stays open.
+
+**Notifications**
+
+- **New: the monitor of the notification window.** The app's own notification window always opened on the primary monitor, where it is easily missed by somebody working on another one. **Own window opens on** on the **Capabilities** page chooses the primary monitor, as before, the monitor with the mouse pointer, or one of the PC's monitors. A single notification can choose too, with `monitor` in the `data` object of the action. The window takes the scale of its monitor, and when a monitor is unplugged its windows move to the primary one. Where a Windows notification appears is still up to Windows. More in [Notifications](docs/features/notifications.md#the-monitor-of-the-own-window). Asked for in [#257](https://github.com/v1k70rk4/HASS.Agent.NET10/issues/257) by @BuddySplash, thank you!
+- **New: the position and the size of the notification window.** The app's own notification window opened at the bottom right, in one size. **Window position** on the **Capabilities** page puts it at the bottom right, the bottom left, the top right, the top left or the center of its monitor, and **Window size** makes it normal, large (one and a half times) or extra large (twice), with its text, picture, fields and buttons. A single notification can choose too, with `position` and `size`. Several open windows make a pile. While the monitor has room, the pile of one position does not cover the pile of another, and a window that has no room in its size opens in the next smaller one. A Windows notification follows none of this. With the integration 10.15.0 `monitor`, `position` and `size` have inputs of their own in the action's editor; inside `data` they work with any integration. More in [Notifications](docs/features/notifications.md#the-position-and-the-size-of-the-own-window). Asked for in [#261](https://github.com/v1k70rk4/HASS.Agent.NET10/issues/261) by @BuddySplash, thank you!
+- **Fixed: many notification windows at once ran over the top of the screen.** They go on in a new column now.
+
+**The connection to Home Assistant**
+
+- **New: Home Assistant knows at once when the PC shuts down, signs out or goes to sleep.** Over the HA API there is no broker with a Last Will, and a PC that sleeps or hibernates closes no connection (a shutdown with fast startup is a hibernation for the service). Home Assistant found out only when three heartbeats were missing, 60 to 90 seconds after the PC was off, and an automation that switches a TV off with the PC waited that long. The tray app and the service now tell Home Assistant when the user signs out, Windows shuts down or the PC goes to sleep, and say that the PC is here again when it wakes up. Over MQTT a sleeping PC is known at once too, not after the keep-alive. The integration needs no change for this. After a crash or a power cut it is still the missing heartbeat that tells, as before. More in [Sensors](docs/sensors/index.md#availability).
+- **Fixed: over the HA API the tray app could stay off Home Assistant after a sleep, until it was started again.** Its entities went unavailable, and the log said nothing. Two ways into that are closed: a connection that was still open on the PC with nobody at the other end, and a part of the app that was stuck in a call into Windows while the old connection was being closed. The app now checks that Home Assistant answers, and connects again when it does not, as a rule within two minutes. A part that does not stop no longer holds up the next connection, over MQTT too, and connecting itself has a limit of one minute. Reported in [#246](https://github.com/v1k70rk4/HASS.Agent.NET10/issues/246) by @Z-weapon, thank you!
+- **The log says why a HA API connection was lost**, and which part of the app did not stop in time.
+- **Fixed: the tray app's system sensors, switched on while connected over MQTT, sent no values.** Home Assistant was told of the sensors, but values came only after the next reconnect or a restart of the app. A save that switches them on or off now makes the connection again.
+
+**Sensors and the tray app**
+
+- **Fixed: the clipboard sensor left something open each time it was read.** "Clipboard text available" started a thread every five seconds, and the handles of those threads stayed open: thousands in a day. It asks Windows directly now, without a thread.
+- **A program that does not end no longer holds up the sensors.** The Wi-Fi, "Sleep blocked" and command sensors read what another program writes, and wait for it only as long as they should, also when that program leaves another one running behind it.
+- **Fixed: closing the tray app ended in a crash.** Since 10.9.2, each time the tray app was closed, Windows recorded a crash of HASS.Agent. Nothing was lost by it, and nothing showed it but the Windows event log: the connections were closed by then.
+
+**Translations and libraries**
+
+- **Simplified Chinese**: the texts of the volume device and of the notification monitor, by @natsu-tsuki in [#266](https://github.com/v1k70rk4/HASS.Agent.NET10/pull/266), thank you!
+- **Libraries**: NAudio 3.4.0, WebView2 1.0.4402.50.
+
+**The betas before it**, with their notes as they were:
+
+<details markdown="1">
+<summary><b>10.15.0-beta.1</b>: a volume and a mute for chosen audio devices, the position and the size of the notification window</summary>
 
 The first beta of 10.15.0: each audio device you choose gets a volume and a mute of its own in Home Assistant, the app's own notification window stands where you want it and in the size you want, and the media player in Home Assistant follows the PC at once. It carries on from the 10.14.2 betas: with these it is more than a patch release, so it goes on under a new number, and everything from those three betas is in it. Built on .NET 10.0.16, as 10.14.1. Works with the Home Assistant integration **10.6.7** or newer; the volume and mute entities, and the notification fields of their own, need the integration **10.15.0-beta.1**. Signed release.
 
@@ -18,9 +56,10 @@ The first beta of 10.15.0: each audio device you choose gets a volume and a mute
 
 The three 10.14.2 betas, below, are in it: after a sleep the app finds its way back to Home Assistant over the HA API, the clipboard sensor no longer piles up handles, the media player's volume can follow an output device of your choice, you choose the monitor the notification window opens on, and closing the tray app no longer ends in a crash.
 
-## 10.14.2-beta.3
+</details>
 
-> **Beta.** Out on the beta channel: tick **Beta updates** under **About → Update settings** to be offered the beta, or take it from the [releases page](https://github.com/v1k70rk4/HASS.Agent.NET10/releases). The current stable release is **10.14.1**, below.
+<details markdown="1">
+<summary><b>10.14.2-beta.3</b>: the monitor of the notification window, no crash when the tray app closes</summary>
 
 The third beta of 10.14.2: you choose the monitor the app's own notification window opens on, and closing the tray app no longer ends in a crash. Everything from beta.1 and beta.2 is in it. Built on .NET 10.0.16, as 10.14.1. Works with the Home Assistant integration **10.6.7** or newer; the integration **10.14.1** is still the one for it. Signed release.
 
@@ -30,9 +69,10 @@ The third beta of 10.14.2: you choose the monitor the app's own notification win
 
 Beta.1 and beta.2, below, are in it: after a sleep the app finds its way back to Home Assistant over the HA API, the clipboard sensor no longer piles up handles, and the media player's volume can follow an output device of your choice.
 
-## 10.14.2-beta.2
+</details>
 
-> **Beta.** Out on the beta channel: tick **Beta updates** under **About → Update settings** to be offered the beta, or take it from the [releases page](https://github.com/v1k70rk4/HASS.Agent.NET10/releases). The current stable release is **10.14.1**, below.
+<details markdown="1">
+<summary><b>10.14.2-beta.2</b>: a volume device for the media player</summary>
 
 The second beta of 10.14.2: the media player's volume can follow an output device of your choice. Everything from beta.1 is in it. Built on .NET 10.0.16, as 10.14.1. Works with the Home Assistant integration **10.6.7** or newer; the integration **10.14.1** is still the one for it. Signed release.
 
@@ -40,9 +80,10 @@ The second beta of 10.14.2: the media player's volume can follow an output devic
 
 Beta.1, below, is in it: after a sleep the app finds its way back to Home Assistant over the HA API, and the clipboard sensor no longer piles up handles.
 
-## 10.14.2-beta.1
+</details>
 
-> **Beta.** Out on the beta channel: tick **Beta updates** under **About → Update settings** to be offered the beta, or take it from the [releases page](https://github.com/v1k70rk4/HASS.Agent.NET10/releases). The current stable release is **10.14.1**, below.
+<details markdown="1">
+<summary><b>10.14.2-beta.1</b>: back on Home Assistant after a sleep over the HA API, the clipboard sensor's handles</summary>
 
 The first beta of 10.14.2: after a sleep, the app finds its way back to Home Assistant over the HA API, and the clipboard sensor no longer piles up handles. Built on .NET 10.0.16, as 10.14.1. Works with the Home Assistant integration **10.6.7** or newer; the integration **10.14.1** is still the one for it. Signed release.
 
@@ -52,6 +93,8 @@ The first beta of 10.14.2: after a sleep, the app finds its way back to Home Ass
 - **Fixed: the clipboard sensor left something open each time it was read.** "Clipboard text available" started a thread every five seconds, and the handles of those threads stayed open: thousands in a day. It asks Windows directly now, without a thread.
 - **A program that does not end no longer holds up the sensors.** The Wi-Fi, "Sleep blocked" and command sensors read what another program writes, and wait for it only as long as they should, also when that program leaves another one running behind it.
 - **Libraries**: WebView2 1.0.4402.50.
+
+</details>
 
 ## 10.14.1
 
