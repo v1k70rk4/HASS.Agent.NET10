@@ -29,12 +29,17 @@ internal sealed class CompanionWindowsService : ServiceBase
     private string _runningVersion = string.Empty;
     private string? _runtimeSettings;
     private bool _disposed;
+    private int _asleep;
 
     public CompanionWindowsService()
     {
         ServiceName = CompanionServiceManager.ServiceName;
         CanStop = true;
         CanPauseAndContinue = false;
+        // Asked for, so that Windows says when it shuts down or goes to sleep: the service then
+        // tells Home Assistant that the PC is going away (see OnShutdown and OnPowerEvent).
+        CanShutdown = true;
+        CanHandlePowerEvent = true;
         AutoLog = true;
     }
 
@@ -107,6 +112,69 @@ internal sealed class CompanionWindowsService : ServiceBase
         finally
         {
             DisposeRuntime();
+        }
+    }
+
+    /// <summary>
+    /// Windows is shutting down. A service is not stopped then, it is ended: this is the moment
+    /// to say that the PC is going away. Nothing else is done, there is no time for it.
+    /// </summary>
+    protected override void OnShutdown()
+    {
+        SayGoodbye("Windows is shutting down");
+    }
+
+    /// <summary>
+    /// The PC goes to sleep or into hibernation, which is also what a shutdown with fast startup
+    /// is for a service: it is not stopped, only frozen, and closes no connection.
+    /// </summary>
+    protected override bool OnPowerEvent(PowerBroadcastStatus powerStatus)
+    {
+        switch (powerStatus)
+        {
+            case PowerBroadcastStatus.Suspend:
+                Interlocked.Exchange(ref _asleep, 1);
+                SayGoodbye("The PC is going to sleep");
+                break;
+            case PowerBroadcastStatus.ResumeAutomatic:
+            case PowerBroadcastStatus.ResumeSuspend:
+                // Windows tells of a wake-up twice when somebody is at the PC: said once.
+                if (Interlocked.Exchange(ref _asleep, 0) == 1)
+                {
+                    SayBack("The PC woke up");
+                }
+
+                break;
+        }
+
+        return true;
+    }
+
+    // Windows waits for these to return, and not for long. Run on a thread of the pool, and
+    // left to finish alone when the word is slow.
+    private void SayGoodbye(string why)
+    {
+        try
+        {
+            var runtime = _mqttService;
+            if (runtime is not null)
+            {
+                Task.Run(() => runtime.SayGoodbyeAsync(why, MqttCompanionService.GoodbyePatience))
+                    .Wait(MqttCompanionService.GoodbyePatience + TimeSpan.FromMilliseconds(500));
+            }
+        }
+        catch (Exception ex)
+        {
+            _log?.Debug($"{why}: {ex.Message}");
+        }
+    }
+
+    private void SayBack(string why)
+    {
+        var runtime = _mqttService;
+        if (runtime is not null)
+        {
+            _ = Task.Run(() => runtime.SayBackAsync(why, TimeSpan.FromSeconds(5)));
         }
     }
 

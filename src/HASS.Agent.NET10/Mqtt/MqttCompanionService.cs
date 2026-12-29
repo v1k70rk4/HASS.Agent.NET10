@@ -84,6 +84,9 @@ internal sealed class MqttCompanionService : IDisposable
     private Task? _worker;
     private readonly SemaphoreSlim _restartLock = new(1, 1);
     private HaWebSocketService? _haWs;
+
+    /// <summary>The HA API connection of this runtime, for the tests that hold its sends back.</summary>
+    internal HaWebSocketService? HaApi => _haWs;
     private bool _isOnWebSocket;
     private string? _pendingUpdateCompletedFrom;
     private int _updateInstallInProgress;
@@ -1128,6 +1131,282 @@ internal sealed class MqttCompanionService : IDisposable
         $"start \"\" \"{executable}\" --quiet" + Environment.NewLine +
         "endlocal" + Environment.NewLine;
 
+    /// <summary>How long Windows is kept waiting for the word that the PC is going away.</summary>
+    public static readonly TimeSpan GoodbyePatience = TimeSpan.FromMilliseconds(1500);
+
+    /// <summary>
+    /// After that word the heartbeat keeps quiet for this long, so it does not say "here" again
+    /// in the second before the PC is gone. If the PC is still running after it and nobody said
+    /// it is back (a shutdown that was called off), Home Assistant is told that it is here.
+    /// </summary>
+    internal TimeSpan AwayFor { get; init; } = TimeSpan.FromSeconds(60);
+
+    /// <summary>How often the tray app says over the HA API that it is here. The tests set their own.</summary>
+    internal TimeSpan WebSocketHeartbeat { get; init; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// How long one word about being here or away may take: to get its turn, and to be sent.
+    /// A send that hangs on a dead connection gives the turn back after it, and does not keep
+    /// every later word waiting for as long as the connection takes to be found dead.
+    /// </summary>
+    internal TimeSpan PresenceSendPatience { get; init; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// A "here" that did not go out is said again after this long, a number of times: over MQTT,
+    /// and for the service over the HA API, no heartbeat says it later.
+    /// </summary>
+    internal TimeSpan ReturnRetryAfter { get; init; } = TimeSpan.FromSeconds(2);
+
+    private const int ReturnTries = 15;
+
+    // The goodbye that stands, and until when: read and changed together, under the lock. The
+    // time is in the milliseconds of Environment.TickCount64, which also run while the PC sleeps.
+    private readonly object _awayLock = new();
+    private long _awayUntil = long.MinValue;
+    private int _goodbyes;
+
+    // One word about being here or away at a time: a heartbeat that is on its way out when the
+    // goodbye comes goes first, and none follows it.
+    private readonly SemaphoreSlim _presenceGate = new(1, 1);
+
+    /// <summary>Whether the word that the PC is going away was said, and it is too early to take it back.</summary>
+    internal bool IsAway
+    {
+        get
+        {
+            lock (_awayLock)
+            {
+                return Environment.TickCount64 < _awayUntil;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Windows is shutting down, the user is signing out, or the PC is going to sleep: Home
+    /// Assistant is told now that this side is away. Over the HA API there is no broker with a
+    /// Last Will, and a sleeping or hibernated PC closes no connection: without this word Home
+    /// Assistant finds out only when three heartbeats are missing, a minute or more later. The
+    /// runtime is not stopped: Windows gives a second or two here, and after a sleep the same
+    /// runtime goes on. Returns whether the word went out in time.
+    /// </summary>
+    /// <param name="why">For the log: what is happening.</param>
+    public async Task<bool> SayGoodbyeAsync(string why, TimeSpan patience)
+    {
+        int goodbye;
+        lock (_awayLock)
+        {
+            goodbye = ++_goodbyes;
+            _awayUntil = Environment.TickCount64 + (long)AwayFor.TotalMilliseconds;
+        }
+
+        _ = StillHereAfterAsync(goodbye);
+        try
+        {
+            var said = PublishPresenceAsync(online: false, goodbye);
+            if (await Task.WhenAny(said, Task.Delay(patience)).ConfigureAwait(false) != said)
+            {
+                _log.Info($"{why}: Home Assistant could not be told in {patience.TotalSeconds:0.#} s that this PC is going away.");
+                return false;
+            }
+
+            if (await said.ConfigureAwait(false))
+            {
+                _log.Info($"{why}: told Home Assistant that this PC is going away.");
+                return true;
+            }
+        }
+        catch (Exception ex)
+        {
+            _log.Info($"{why}: Home Assistant could not be told that this PC is going away: {ex.Message}");
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// The PC is back from sleep, or it did not go away after all: Home Assistant is told that
+    /// this side is here again. A connection that did not survive the sleep is made anew by the
+    /// runtime, which announces itself then; this is for the one that did.
+    /// </summary>
+    public Task SayBackAsync(string why, TimeSpan patience) => ComeBackAsync(why, patience, onlyAfterGoodbye: null);
+
+    /// <param name="onlyAfterGoodbye">
+    /// For the timer of a goodbye: the goodbye it belongs to. When another goodbye or a return
+    /// was said since, the timer is out of date: it takes nothing back and says nothing.
+    /// </param>
+    internal async Task ComeBackAsync(string why, TimeSpan patience, int? onlyAfterGoodbye)
+    {
+        // Looked at and changed in one step: a goodbye said just now is either seen here, and
+        // left standing, or comes after this and stands as the newer one.
+        int back;
+        lock (_awayLock)
+        {
+            if (onlyAfterGoodbye is { } goodbye && goodbye != _goodbyes)
+            {
+                return;
+            }
+
+            back = ++_goodbyes;
+            _awayUntil = long.MinValue;
+        }
+
+        // Waited for only as long as the caller has; said again all the same, for about half a
+        // minute. A connection that is still not there by then says "here" itself when it is made.
+        var said = SayHereUntilSaidAsync(why, back);
+        await Task.WhenAny(said, Task.Delay(patience)).ConfigureAwait(false);
+    }
+
+    // "Here" is not sent while a goodbye stands, which is looked at again once it is this
+    // word's turn: one said in between wins. A try that did not get its turn, or whose send
+    // failed, is followed by another, until a newer goodbye or return takes over: a goodbye
+    // still on its way out when the PC is back must not be the last word.
+    private async Task<bool> SayHereUntilSaidAsync(string why, int back)
+    {
+        for (var tries = 0; tries < ReturnTries; tries++)
+        {
+            lock (_awayLock)
+            {
+                if (_goodbyes != back)
+                {
+                    return false;
+                }
+            }
+
+            try
+            {
+                if (await PublishPresenceAsync(online: true).ConfigureAwait(false))
+                {
+                    // Sent, not known to have arrived: a connection that did not survive a sleep
+                    // takes the message and loses it, and is made anew a little later.
+                    _log.Info($"{why}: sent word to Home Assistant that this PC is here.");
+                    TriggerPushUpdate();
+                    return true;
+                }
+            }
+            catch (Exception ex)
+            {
+                _log.Debug($"{why}: Home Assistant could not be told that this PC is here: {ex.Message}");
+            }
+
+            await Task.Delay(ReturnRetryAfter).ConfigureAwait(false);
+        }
+
+        return false;
+    }
+
+    // A shutdown can be called off (a program holds it up and the user goes back), and nothing
+    // tells of that. If this app still runs when the quiet time is over, and no later goodbye
+    // or return was said, the PC is plainly here.
+    private async Task StillHereAfterAsync(int goodbye)
+    {
+        await Task.Delay(AwayFor).ConfigureAwait(false);
+        await ComeBackAsync("The PC did not go away", TimeSpan.FromSeconds(5), goodbye).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Says on the transport in use whether this side is here: the tray app its availability,
+    /// the service its status. False when it was not said: there was nowhere to say it, the
+    /// broker did not take it, its turn or its send took too long, or it was "here" while a
+    /// goodbye stands. Every "here" of this side goes through this, also the one of a new
+    /// connection and of an announcement.
+    /// </summary>
+    /// <param name="goodbye">
+    /// For a goodbye: which one it is. One that waited for its turn while the PC came back, or
+    /// while a newer goodbye was said, is not sent any more: it would be the last word, and wrong.
+    /// </param>
+    internal Task<bool> PublishPresenceAsync(bool online, int? goodbye = null) => SendInTurnAsync(async limit =>
+    {
+        if (online && IsAway)
+        {
+            return false;
+        }
+
+        if (goodbye is { } said)
+        {
+            lock (_awayLock)
+            {
+                if (_goodbyes != said)
+                {
+                    return false;
+                }
+            }
+        }
+
+        if (_isOnWebSocket && _haWs is { IsConnected: true } haApi)
+        {
+            if (_role == CompanionRuntimeRole.Service)
+            {
+                await haApi.PublishServiceStatusAsync(new
+                {
+                    serial_number = _settings.SerialNumber,
+                    status = BuildServiceStatus(online)
+                }, limit).ConfigureAwait(false);
+            }
+            else
+            {
+                await haApi.PublishAvailabilityAsync(online, limit).ConfigureAwait(false);
+            }
+
+            return true;
+        }
+
+        if (!OnBroker)
+        {
+            return false;
+        }
+
+        var payload = _role == CompanionRuntimeRole.Service
+            ? JsonSerializer.SerializeToUtf8Bytes(BuildServiceStatus(online), JsonOptions)
+            : Encoding.UTF8.GetBytes(online ? "online" : "offline");
+        return await PublishRawAsync(_role == CompanionRuntimeRole.Service ? ServiceStateTopic : AvailabilityTopic, payload, retain: true).ConfigureAwait(false);
+    });
+
+    /// <summary>
+    /// One send about being here or away, in its turn. The wait for the turn and the send each
+    /// have <see cref="PresenceSendPatience"/>: whatever the transport, the turn is given back
+    /// by then, so the next word is not kept waiting by this one. A send that is given up is a
+    /// word that was not said (false), not the runtime stopping: nothing is thrown for it. The
+    /// connection a send hung on is not left as it is: over the HA API a send that had begun
+    /// closes it when it is cancelled, over MQTT a reconnect is asked for, and the runtime
+    /// makes either anew and says what is true then. A send over the HA API that was still
+    /// waiting for the socket closes nothing: a caller whose word must not be lost sees to that.
+    /// </summary>
+    private async Task<bool> SendInTurnAsync(Func<CancellationToken, Task<bool>> send)
+    {
+        if (!await _presenceGate.WaitAsync(PresenceSendPatience).ConfigureAwait(false))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var limit = new CancellationTokenSource();
+            var sending = send(limit.Token);
+            if (await Task.WhenAny(sending, Task.Delay(PresenceSendPatience)).ConfigureAwait(false) != sending)
+            {
+                // Left to end alone, its failure looked at so that it is not reported as unseen.
+                _ = sending.ContinueWith(static t => { _ = t.Exception; }, TaskScheduler.Default);
+                await limit.CancelAsync().ConfigureAwait(false);
+                if (_client is { } client)
+                {
+                    ForceReconnect(client);
+                }
+
+                return false;
+            }
+
+            return await sending.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+        finally
+        {
+            _presenceGate.Release();
+        }
+    }
+
     /// <summary>
     /// Stops the runtime. With <paramref name="leaveBroker"/> (MQTT was turned off) it also
     /// takes what this app keeps on the broker off it, and does that last: after the worker
@@ -1738,11 +2017,28 @@ internal sealed class MqttCompanionService : IDisposable
         // then refuse the very commands it advertised.
         if (_role == CompanionRuntimeRole.Service)
         {
-            await _haWs!.PublishServiceStatusAsync(new
+            // What it offers goes out as ever; that it is here, not while a goodbye stands.
+            var haApi = _haWs!;
+            var said = await SendInTurnAsync(async limit =>
             {
-                serial_number = _settings.SerialNumber,
-                status = BuildServiceStatus(online: true)
-            }, cancellationToken);
+                using var either = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, limit);
+                await haApi.PublishServiceStatusAsync(new
+                {
+                    serial_number = _settings.SerialNumber,
+                    status = BuildServiceStatus(online: !IsAway)
+                }, either.Token);
+                return true;
+            });
+            // The runtime stopping is still told to the caller; a send given up is not that.
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!said)
+            {
+                // Nothing says later what the service offers, so it is not left unsaid: the
+                // connection it could not be said on is given up, and the next one starts with it.
+                _log.Warning("The service could not tell Home Assistant in time what it offers; the connection is made anew.");
+                haApi.GiveUp("what the service offers could not be sent in time");
+            }
+
             return;
         }
 
@@ -1782,7 +2078,7 @@ internal sealed class MqttCompanionService : IDisposable
     /// later, and after a Home Assistant restart this client is connected before the
     /// integration is set up; the integration asks for this when it is.
     /// </summary>
-    private async Task AnnounceOverWebSocketAsync()
+    internal async Task AnnounceOverWebSocketAsync()
     {
         if (!_isOnWebSocket || _haWs is null)
         {
@@ -1823,7 +2119,8 @@ internal sealed class MqttCompanionService : IDisposable
         {
             try
             {
-                await _haWs.PublishAvailabilityAsync(online: true, cancellationToken);
+                // Not while a goodbye stands: it is not taken back by a beat that was due just then.
+                await PublishPresenceAsync(online: true);
 
                 // A safety net for an integration that does not ask (older than 10.9.0):
                 // the discovery goes out again every ten minutes.
@@ -1841,7 +2138,7 @@ internal sealed class MqttCompanionService : IDisposable
                 _log.Debug($"WS heartbeat failed: {ex.Message}");
             }
 
-            await Task.Delay(TimeSpan.FromSeconds(30), cancellationToken);
+            await Task.Delay(WebSocketHeartbeat, cancellationToken);
         }
     }
 
@@ -2149,11 +2446,16 @@ internal sealed class MqttCompanionService : IDisposable
         }
     }
 
-    private async Task PublishDiscoveryAsync(bool offline = false)
+    internal async Task PublishDiscoveryAsync(bool offline = false)
     {
         if (_role == CompanionRuntimeRole.Service)
         {
-            await PublishJsonAsync(ServiceStateTopic, BuildServiceStatus(!offline), retain: true);
+            // What it offers goes out as ever; that it is here, not while a goodbye stands.
+            await SendInTurnAsync(async _ =>
+            {
+                await PublishJsonAsync(ServiceStateTopic, BuildServiceStatus(!offline && !IsAway), retain: true);
+                return true;
+            });
             return;
         }
 
@@ -2345,6 +2647,13 @@ internal sealed class MqttCompanionService : IDisposable
     {
         if (_role != CompanionRuntimeRole.App)
         {
+            return;
+        }
+
+        if (online)
+        {
+            // A new connection or an announcement, a moment after a goodbye: "here" waits.
+            await PublishPresenceAsync(online: true);
             return;
         }
 

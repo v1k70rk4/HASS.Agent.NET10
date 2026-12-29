@@ -274,6 +274,38 @@ internal static class Program
             SettingsFile = paths.SettingsFile
         };
         using var localApi = new LocalApiServer(settings, trayContext, log);
+
+        // Signing out, shutting down, going to sleep: Home Assistant is told that the PC is going
+        // away while there is still a moment for it. Windows waits for these handlers, so the
+        // word is sent on a thread of the pool and waited for only as long as it may take.
+        void SayGoodbye(string why)
+        {
+            try
+            {
+                Task.Run(() => mqttService.SayGoodbyeAsync(why, MqttCompanionService.GoodbyePatience))
+                    .Wait(MqttCompanionService.GoodbyePatience + TimeSpan.FromMilliseconds(500));
+            }
+            catch (Exception ex)
+            {
+                log.Debug($"{why}: {ex.Message}");
+            }
+        }
+
+        Microsoft.Win32.SessionEndingEventHandler onSessionEnding = (_, e) =>
+            SayGoodbye(e.Reason == Microsoft.Win32.SessionEndReasons.SystemShutdown ? "Windows is shutting down" : "The user is signing out");
+        Microsoft.Win32.PowerModeChangedEventHandler onPowerMode = (_, e) =>
+        {
+            if (e.Mode == Microsoft.Win32.PowerModes.Suspend)
+            {
+                SayGoodbye("The PC is going to sleep");
+            }
+            else if (e.Mode == Microsoft.Win32.PowerModes.Resume)
+            {
+                _ = Task.Run(() => mqttService.SayBackAsync("The PC woke up", TimeSpan.FromSeconds(5)));
+            }
+        };
+        Microsoft.Win32.SystemEvents.SessionEnding += onSessionEnding;
+        Microsoft.Win32.SystemEvents.PowerModeChanged += onPowerMode;
         using var link = new HomeAssistantLink(paths.ConfigDirectory, log);
         using var presence = new SessionPresence(paths.ConfigDirectory, log);
         // Set at exit: a handover under way then (a wait for the other app's turn) is called off,
@@ -665,6 +697,8 @@ internal static class Program
         }
 
         Application.Run(trayContext);
+        Microsoft.Win32.SystemEvents.SessionEnding -= onSessionEnding;
+        Microsoft.Win32.SystemEvents.PowerModeChanged -= onPowerMode;
         exitRegistration.Unregister(null);
 
         // Nothing starts the connection from here: a handover or a retry of the Local API under
