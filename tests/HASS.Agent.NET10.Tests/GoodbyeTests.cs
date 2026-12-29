@@ -498,11 +498,23 @@ public sealed class GoodbyeTests : IDisposable
         Assert.Contains(await homeAssistant.ReceivedForAsync(Patience, until: IsStatus), IsStatus);
 
         // Another send hangs on the socket, and Home Assistant asks the service to announce itself.
-        var held = await service.HaApi!.HoldSendsAsync();
-        await service.AnnounceOverWebSocketAsync();
-        // Its word did not go out, and waiting longer on this connection would not send it.
-        Assert.DoesNotContain(await homeAssistant.ReceivedForAsync(TimeSpan.FromMilliseconds(300)), IsStatus);
-        held.SetResult();
+        var haApi = service.HaApi!;
+        var held = await haApi.HoldSendsAsync();
+        var announcing = service.AnnounceOverWebSocketAsync();
+        try
+        {
+            // Its word could not go out in its time: the connection is given up for that.
+            await WaitFor(() => !haApi.IsConnected);
+            Assert.DoesNotContain(await homeAssistant.ReceivedForAsync(TimeSpan.FromMilliseconds(300)), IsStatus);
+        }
+        finally
+        {
+            // Only now does the send that hung end, as it does on a socket that was closed under it.
+            // Not after the announcement: what follows the status in it may wait for a send of its own.
+            held.SetResult();
+        }
+
+        await announcing.WaitAsync(Patience, TestContext.Current.CancellationToken);
 
         // The connection is made anew, and the new one starts with what the service offers.
         Assert.Equal(2, await homeAssistant.SubscribedAsync(TimeSpan.FromSeconds(40)));
