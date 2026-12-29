@@ -29,6 +29,7 @@ internal sealed class CompanionWindowsService : ServiceBase
     private string _runningVersion = string.Empty;
     private string? _runtimeSettings;
     private bool _disposed;
+    private int _asleep;
 
     public CompanionWindowsService()
     {
@@ -132,11 +133,17 @@ internal sealed class CompanionWindowsService : ServiceBase
         switch (powerStatus)
         {
             case PowerBroadcastStatus.Suspend:
+                Interlocked.Exchange(ref _asleep, 1);
                 SayGoodbye("The PC is going to sleep");
                 break;
             case PowerBroadcastStatus.ResumeAutomatic:
             case PowerBroadcastStatus.ResumeSuspend:
-                SayBack("The PC woke up");
+                // Windows tells of a wake-up twice when somebody is at the PC: said once.
+                if (Interlocked.Exchange(ref _asleep, 0) == 1)
+                {
+                    SayBack("The PC woke up");
+                }
+
                 break;
         }
 

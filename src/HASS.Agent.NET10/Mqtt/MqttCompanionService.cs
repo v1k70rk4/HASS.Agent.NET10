@@ -1203,7 +1203,9 @@ internal sealed class MqttCompanionService : IDisposable
             var said = PublishPresenceAsync(online: true);
             if (await Task.WhenAny(said, Task.Delay(patience)).ConfigureAwait(false) == said && await said.ConfigureAwait(false))
             {
-                _log.Info($"{why}: told Home Assistant that this PC is here.");
+                // Sent, not known to have arrived: a connection that did not survive a sleep
+                // takes the message and loses it, and is made anew a little later.
+                _log.Info($"{why}: sent word to Home Assistant that this PC is here.");
                 TriggerPushUpdate();
             }
         }
