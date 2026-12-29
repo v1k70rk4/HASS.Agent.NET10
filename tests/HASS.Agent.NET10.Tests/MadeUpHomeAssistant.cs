@@ -66,6 +66,33 @@ internal sealed class MadeUpHomeAssistant : IAsyncDisposable
         throw new InvalidOperationException("the client hung up before it sent anything of its own");
     }
 
+    /// <summary>
+    /// What the client sends from now on, as it comes: the whole of each message without its id.
+    /// Ends when the time given is over; messages read here are not given a second time.
+    /// </summary>
+    public async Task<List<string>> ReceivedForAsync(TimeSpan time, Func<string, bool>? until = null)
+    {
+        var messages = new List<string>();
+        using var limit = new CancellationTokenSource(time);
+        try
+        {
+            await foreach (var received in _received.Reader.ReadAllAsync(limit.Token))
+            {
+                messages.Add(received.Message);
+                if (until?.Invoke(received.Message) == true)
+                {
+                    break;
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // The time is over.
+        }
+
+        return messages;
+    }
+
     public async ValueTask DisposeAsync()
     {
         await _stop.CancelAsync();
