@@ -113,6 +113,91 @@ public sealed class GoodbyeTests : IDisposable
     }
 
     [Fact]
+    public async Task A_status_of_the_service_that_the_broker_drops_is_not_counted_as_said_either()
+    {
+        var sent = new List<(string Topic, string? Payload, bool Retain)>();
+        var service = NewRuntime(CompanionRuntimeRole.Service, sent, drops: (topic, _) => topic == ServiceState);
+
+        Assert.False(await service.SayGoodbyeAsync("Windows is shutting down", Patience));
+        Assert.Empty(Sent(sent));
+    }
+
+    [Fact]
+    public async Task While_a_goodbye_stands_nothing_says_that_the_pc_is_here()
+    {
+        var sent = new List<(string Topic, string? Payload, bool Retain)>();
+        var app = NewRuntime(CompanionRuntimeRole.App, sent);
+        await app.SayGoodbyeAsync("The PC is going to sleep", Patience);
+
+        // A heartbeat, a connection made anew, an announcement: each says "here" this way.
+        Assert.False(await app.PublishPresenceAsync(online: true));
+        Assert.Equal([(Availability, "offline", true)], Sent(sent));
+
+        // The goodbye itself can be said again.
+        Assert.True(await app.PublishPresenceAsync(online: false));
+    }
+
+    [Fact]
+    public async Task While_a_goodbye_stands_the_services_discovery_says_what_it_offers_and_not_that_it_is_here()
+    {
+        var sent = new List<(string Topic, string? Payload, bool Retain)>();
+        var service = NewRuntime(CompanionRuntimeRole.Service, sent);
+        await service.SayGoodbyeAsync("The PC is going to sleep", Patience);
+
+        // As after a connection made anew in the second before the PC sleeps.
+        await service.PublishDiscoveryAsync();
+
+        using (var status = JsonDocument.Parse(Sent(sent)[^1].Payload!))
+        {
+            Assert.False(status.RootElement.GetProperty("online").GetBoolean());
+            Assert.True(status.RootElement.GetProperty("system_sensors").GetBoolean());
+        }
+
+        await service.SayBackAsync("The PC woke up", Patience);
+        await service.PublishDiscoveryAsync();
+        using var back = JsonDocument.Parse(Sent(sent)[^1].Payload!);
+        Assert.True(back.RootElement.GetProperty("online").GetBoolean());
+    }
+
+    [Fact]
+    public async Task The_timer_of_an_older_goodbye_takes_a_newer_one_not_back()
+    {
+        var sent = new List<(string Topic, string? Payload, bool Retain)>();
+        var app = NewRuntime(CompanionRuntimeRole.App, sent);
+        await app.SayGoodbyeAsync("The user is signing out", Patience);
+        await app.SayGoodbyeAsync("Windows is shutting down", Patience);
+
+        // The first goodbye's timer comes to its end only now: it is out of date.
+        await app.ComeBackAsync("The PC did not go away", Patience, onlyAfterGoodbye: 1);
+
+        Assert.True(app.IsAway);
+        Assert.Equal([(Availability, "offline", true), (Availability, "offline", true)], Sent(sent));
+
+        // The second one's is not.
+        await app.ComeBackAsync("The PC did not go away", Patience, onlyAfterGoodbye: 2);
+        Assert.False(app.IsAway);
+        Assert.Equal((Availability, "online", true), Sent(sent)[^1]);
+    }
+
+    [Fact]
+    public async Task A_word_that_hangs_does_not_keep_the_next_one_waiting_for_ever()
+    {
+        var sent = new List<(string Topic, string? Payload, bool Retain)>();
+        var stuck = new TaskCompletionSource();
+        var app = NewRuntime(
+            CompanionRuntimeRole.App, sent, outbox: (_, _, _) => stuck.Task, presencePatience: TimeSpan.FromMilliseconds(300));
+
+        // The first word hangs in the broker, and has the turn.
+        Assert.False(await app.SayGoodbyeAsync("The PC is going to sleep", TimeSpan.FromMilliseconds(100)));
+
+        // The next one gives up when its turn does not come, long before its own patience is over.
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        Assert.False(await app.SayGoodbyeAsync("Windows is shutting down", TimeSpan.FromSeconds(30)));
+        Assert.InRange(watch.Elapsed, TimeSpan.FromMilliseconds(200), TimeSpan.FromSeconds(5));
+        stuck.SetResult();
+    }
+
+    [Fact]
     public async Task A_pc_that_is_still_running_after_its_goodbye_is_here_again()
     {
         var sent = new List<(string Topic, string? Payload, bool Retain)>();
@@ -197,8 +282,12 @@ public sealed class GoodbyeTests : IDisposable
 
         app.Start();
         await homeAssistant.SubscribedAsync(Patience);
+        // What the start sends by itself is over first: the "here" of the new connection.
+        Assert.Contains(await homeAssistant.ReceivedForAsync(Patience, until: m => IsAvailability(m, online: true)), m => IsAvailability(m, online: true));
         Assert.True(await app.SayGoodbyeAsync("The PC is going to sleep", Patience));
         await homeAssistant.ReceivedForAsync(Patience, until: m => IsAvailability(m, online: false));
+        // And nothing says "here" after the goodbye without being asked: the one below is the wake-up's.
+        Assert.DoesNotContain(await homeAssistant.ReceivedForAsync(TimeSpan.FromMilliseconds(600)), m => IsAvailability(m, online: true));
 
         await app.SayBackAsync("The PC woke up", Patience);
 
@@ -227,8 +316,36 @@ public sealed class GoodbyeTests : IDisposable
         // The service does not speak for the tray app.
         Assert.DoesNotContain(after, m => m.Contains("hass_agent_availability", StringComparison.Ordinal));
 
+        // Asked to announce itself in the second before the PC is gone: what it offers, and still away.
+        await service.AnnounceOverWebSocketAsync();
+        var announced = await homeAssistant.ReceivedForAsync(TimeSpan.FromMilliseconds(800));
+        Assert.Contains(announced, m => IsStatus(m, online: false));
+        Assert.DoesNotContain(announced, m => IsStatus(m, online: true));
+
         await service.SayBackAsync("The PC woke up", Patience);
         Assert.Contains(await homeAssistant.ReceivedForAsync(Patience, until: m => IsStatus(m, online: true)), m => IsStatus(m, online: true));
+    }
+
+    [Fact]
+    public async Task Over_the_ha_api_an_announcement_after_a_goodbye_does_not_say_that_the_pc_is_here()
+    {
+        await using var homeAssistant = new MadeUpHomeAssistant(subscribed: "null");
+        using var log = new FileLog(Path.Combine(_folder, "ha-api-announce.log"));
+        using var app = OnTheHaApi(homeAssistant, CompanionRuntimeRole.App, log, heartbeat: TimeSpan.FromMinutes(5), awayFor: TimeSpan.FromMinutes(5));
+
+        app.Start();
+        await homeAssistant.SubscribedAsync(Patience);
+        Assert.Contains(await homeAssistant.ReceivedForAsync(Patience, until: m => IsAvailability(m, online: true)), m => IsAvailability(m, online: true));
+        Assert.True(await app.SayGoodbyeAsync("The PC is going to sleep", Patience));
+        await homeAssistant.ReceivedForAsync(Patience, until: m => IsAvailability(m, online: false));
+
+        // Home Assistant asks every PC to announce itself, as it does after its own start.
+        await app.AnnounceOverWebSocketAsync();
+
+        var announced = await homeAssistant.ReceivedForAsync(TimeSpan.FromMilliseconds(800));
+        // What the PC has goes out, and nothing says that it is here.
+        Assert.Contains(announced, m => m.Contains("hass_agent_device_update", StringComparison.Ordinal));
+        Assert.DoesNotContain(announced, m => IsAvailability(m, online: true));
     }
 
     /// <summary>A runtime on the HA API alone, talking to the made-up Home Assistant.</summary>
@@ -283,7 +400,8 @@ public sealed class GoodbyeTests : IDisposable
         List<(string Topic, string? Payload, bool Retain)> sent,
         Func<string, string?, bool, Task>? outbox = null,
         Func<string, string?, bool>? drops = null,
-        TimeSpan? awayFor = null)
+        TimeSpan? awayFor = null,
+        TimeSpan? presencePatience = null)
     {
         var settings = new CompanionSettings { DeviceName = "pc", MqttEnabled = true, HaApiEnabled = false };
         settings.SerialNumber = Serial;
@@ -302,7 +420,8 @@ public sealed class GoodbyeTests : IDisposable
                 return Task.CompletedTask;
             }),
             OutboxDrops = drops,
-            AwayFor = awayFor ?? TimeSpan.FromSeconds(60)
+            AwayFor = awayFor ?? TimeSpan.FromSeconds(60),
+            PresenceSendPatience = presencePatience ?? TimeSpan.FromSeconds(5)
         };
     }
 }
