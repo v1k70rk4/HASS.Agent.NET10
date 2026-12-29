@@ -198,6 +198,179 @@ public sealed class GoodbyeTests : IDisposable
     }
 
     [Fact]
+    public async Task A_send_that_is_given_up_is_a_word_not_said_and_nothing_is_thrown_for_it()
+    {
+        var sent = new List<(string Topic, string? Payload, bool Retain)>();
+        // As a send over the HA API ends when its time is over.
+        var app = NewRuntime(CompanionRuntimeRole.App, sent, outbox: (_, _, _) => throw new OperationCanceledException());
+
+        // The heartbeat goes on after this: it stops only when the runtime does.
+        Assert.False(await app.PublishPresenceAsync(online: true));
+        Assert.False(await app.SayGoodbyeAsync("The PC is going to sleep", Patience));
+    }
+
+    [Fact]
+    public async Task A_return_that_did_not_get_its_turn_is_said_when_the_goodbyes_before_it_are_through()
+    {
+        var sent = new List<(string Topic, string? Payload, bool Retain)>();
+        var never = new TaskCompletionSource();
+        // A slow broker: a goodbye hangs in it, the "here" goes through.
+        var app = NewRuntime(
+            CompanionRuntimeRole.App,
+            sent,
+            outbox: (topic, payload, retain) =>
+            {
+                if (payload == "offline")
+                {
+                    return never.Task;
+                }
+
+                lock (sent)
+                {
+                    sent.Add((topic, payload, retain));
+                }
+
+                return Task.CompletedTask;
+            },
+            presencePatience: TimeSpan.FromMilliseconds(300),
+            returnRetryAfter: TimeSpan.FromMilliseconds(100));
+
+        // Two goodbyes, each holding the turn for as long as a send may take; then the PC is back.
+        var first = app.SayGoodbyeAsync("The user is signing out", TimeSpan.FromMilliseconds(50));
+        var second = app.SayGoodbyeAsync("Windows is shutting down", TimeSpan.FromMilliseconds(50));
+        await Task.WhenAll(first, second);
+        await app.SayBackAsync("The PC woke up", TimeSpan.FromMilliseconds(50));
+        // Not in its first turn: the wait for that is over before the second goodbye gives the turn back.
+        Assert.Empty(Sent(sent));
+
+        // It is not dropped for that: said again, it goes out when its turn comes.
+        await WaitFor(() => Sent(sent).Count == 1);
+        Assert.Equal([(Availability, "online", true)], Sent(sent));
+        Assert.False(app.IsAway);
+
+        // And once only.
+        await Task.Delay(TimeSpan.FromMilliseconds(500), TestContext.Current.CancellationToken);
+        Assert.Single(Sent(sent));
+        never.SetResult();
+    }
+
+    [Fact]
+    public async Task A_return_is_not_said_again_once_a_newer_goodbye_stands()
+    {
+        var sent = new List<(string Topic, string? Payload, bool Retain)>();
+        var blocked = true;
+        var app = NewRuntime(
+            CompanionRuntimeRole.App, sent, drops: (_, payload) => payload == "online" && Volatile.Read(ref blocked),
+            returnRetryAfter: TimeSpan.FromMilliseconds(100));
+        await app.SayGoodbyeAsync("The PC is going to sleep", Patience);
+        // The broker does not take the "here": it is being said again and again.
+        await app.SayBackAsync("The PC woke up", TimeSpan.FromMilliseconds(50));
+
+        await app.SayGoodbyeAsync("The PC is going to sleep", Patience);
+        Volatile.Write(ref blocked, false);
+        await Task.Delay(TimeSpan.FromMilliseconds(500), TestContext.Current.CancellationToken);
+
+        // The older return gave up when the goodbye was said: the goodbye is the last word.
+        Assert.Equal([(Availability, "offline", true), (Availability, "offline", true)], Sent(sent));
+        Assert.True(app.IsAway);
+    }
+
+    [Fact]
+    public async Task A_return_that_keeps_failing_is_said_again_at_its_own_pace_and_stops_for_a_newer_one()
+    {
+        var sent = new List<(string Topic, string? Payload, bool Retain)>();
+        var blocked = true;
+        var tries = 0;
+        var app = NewRuntime(
+            CompanionRuntimeRole.App,
+            sent,
+            drops: (_, payload) =>
+            {
+                if (payload != "online" || !Volatile.Read(ref blocked))
+                {
+                    return false;
+                }
+
+                Interlocked.Increment(ref tries);
+                return true;
+            },
+            returnRetryAfter: TimeSpan.FromMilliseconds(200));
+        await app.SayGoodbyeAsync("The PC is going to sleep", Patience);
+
+        await app.SayBackAsync("The PC woke up", TimeSpan.FromMilliseconds(20));
+        await Task.Delay(TimeSpan.FromMilliseconds(500), TestContext.Current.CancellationToken);
+        // At once, after 200 ms and after 400 ms: not all its tries in one go.
+        Assert.InRange(Volatile.Read(ref tries), 2, 4);
+
+        // The PC is said to be back once more, and this time the broker takes it.
+        Volatile.Write(ref blocked, false);
+        await app.SayBackAsync("The PC woke up", Patience);
+        await Task.Delay(TimeSpan.FromMilliseconds(600), TestContext.Current.CancellationToken);
+
+        // The older return left it to the newer one: "here" is on the broker once.
+        Assert.Equal([(Availability, "offline", true), (Availability, "online", true)], Sent(sent));
+    }
+
+    [Fact]
+    public async Task The_services_discovery_that_hangs_gives_the_turn_back_too()
+    {
+        var sent = new List<(string Topic, string? Payload, bool Retain)>();
+        var never = new TaskCompletionSource();
+        var calls = 0;
+        var service = NewRuntime(
+            CompanionRuntimeRole.Service,
+            sent,
+            outbox: (topic, payload, retain) =>
+            {
+                if (Interlocked.Increment(ref calls) == 1)
+                {
+                    return never.Task;
+                }
+
+                lock (sent)
+                {
+                    sent.Add((topic, payload, retain));
+                }
+
+                return Task.CompletedTask;
+            },
+            presencePatience: TimeSpan.FromMilliseconds(300));
+
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        await service.PublishDiscoveryAsync();
+        Assert.InRange(watch.Elapsed, TimeSpan.FromMilliseconds(200), TimeSpan.FromSeconds(5));
+
+        // The next word has its turn.
+        Assert.True(await service.SayGoodbyeAsync("Windows is shutting down", Patience));
+        Assert.Single(Sent(sent));
+        never.SetResult();
+    }
+
+    [Fact]
+    public async Task A_send_over_mqtt_that_is_given_up_asks_for_the_connection_to_be_made_anew()
+    {
+        var sent = new List<(string Topic, string? Payload, bool Retain)>();
+        var never = new TaskCompletionSource();
+        var settings = new CompanionSettings { DeviceName = "pc", MqttEnabled = true, HaApiEnabled = false };
+        settings.SerialNumber = Serial;
+        var app = new MqttCompanionService(
+            settings, new NullNotificationSink(), mediaSessionService: null, systemMetricsService: null,
+            systemCommandService: null!, CompanionRuntimeRole.App, new FileLog(Path.Combine(_folder, "given-up.log")))
+        {
+            Outbox = (_, _, _) => never.Task,
+            ClientInUse = System.Reflection.DispatchProxy.Create<MQTTnet.IMqttClient, ConnectionLossTests.ClientThatFails>(),
+            PresenceSendPatience = TimeSpan.FromMilliseconds(200)
+        };
+        Assert.False(app.ReconnectForced);
+
+        Assert.False(await app.PublishPresenceAsync(online: false));
+
+        // Not left as it is: the connection the send hangs on is made anew, and what is true then is said on the new one.
+        Assert.True(app.ReconnectForced);
+        never.SetResult();
+    }
+
+    [Fact]
     public async Task A_pc_that_is_still_running_after_its_goodbye_is_here_again()
     {
         var sent = new List<(string Topic, string? Payload, bool Retain)>();
@@ -401,7 +574,8 @@ public sealed class GoodbyeTests : IDisposable
         Func<string, string?, bool, Task>? outbox = null,
         Func<string, string?, bool>? drops = null,
         TimeSpan? awayFor = null,
-        TimeSpan? presencePatience = null)
+        TimeSpan? presencePatience = null,
+        TimeSpan? returnRetryAfter = null)
     {
         var settings = new CompanionSettings { DeviceName = "pc", MqttEnabled = true, HaApiEnabled = false };
         settings.SerialNumber = Serial;
@@ -421,7 +595,8 @@ public sealed class GoodbyeTests : IDisposable
             }),
             OutboxDrops = drops,
             AwayFor = awayFor ?? TimeSpan.FromSeconds(60),
-            PresenceSendPatience = presencePatience ?? TimeSpan.FromSeconds(5)
+            PresenceSendPatience = presencePatience ?? TimeSpan.FromSeconds(5),
+            ReturnRetryAfter = returnRetryAfter ?? TimeSpan.FromSeconds(2)
         };
     }
 }
