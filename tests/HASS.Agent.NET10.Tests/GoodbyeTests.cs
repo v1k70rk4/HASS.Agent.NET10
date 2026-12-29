@@ -210,48 +210,29 @@ public sealed class GoodbyeTests : IDisposable
     }
 
     [Fact]
-    public async Task A_return_that_did_not_get_its_turn_is_said_when_the_goodbyes_before_it_are_through()
+    public async Task A_return_that_did_not_go_out_is_said_again_and_goes_out_once()
     {
         var sent = new List<(string Topic, string? Payload, bool Retain)>();
-        var never = new TaskCompletionSource();
-        // A slow broker: a goodbye hangs in it, the "here" goes through.
+        var tries = 0;
+        // The broker does not take the first "here"; it takes every one after it.
         var app = NewRuntime(
             CompanionRuntimeRole.App,
             sent,
-            outbox: (topic, payload, retain) =>
-            {
-                if (payload == "offline")
-                {
-                    return never.Task;
-                }
-
-                lock (sent)
-                {
-                    sent.Add((topic, payload, retain));
-                }
-
-                return Task.CompletedTask;
-            },
-            presencePatience: TimeSpan.FromMilliseconds(300),
+            drops: (_, payload) => payload == "online" && Interlocked.Increment(ref tries) == 1,
             returnRetryAfter: TimeSpan.FromMilliseconds(100));
+        await app.SayGoodbyeAsync("The PC is going to sleep", Patience);
 
-        // Two goodbyes, each holding the turn for as long as a send may take; then the PC is back.
-        var first = app.SayGoodbyeAsync("The user is signing out", TimeSpan.FromMilliseconds(50));
-        var second = app.SayGoodbyeAsync("Windows is shutting down", TimeSpan.FromMilliseconds(50));
-        await Task.WhenAll(first, second);
-        await app.SayBackAsync("The PC woke up", TimeSpan.FromMilliseconds(50));
-        // Not in its first turn: the wait for that is over before the second goodbye gives the turn back.
-        Assert.Empty(Sent(sent));
+        await app.SayBackAsync("The PC woke up", Patience);
 
-        // It is not dropped for that: said again, it goes out when its turn comes.
-        await WaitFor(() => Sent(sent).Count == 1);
-        Assert.Equal([(Availability, "online", true)], Sent(sent));
+        // Not dropped with its first try: said again, it is on the broker.
+        await WaitFor(() => Sent(sent).Count == 2);
+        Assert.Equal([(Availability, "offline", true), (Availability, "online", true)], Sent(sent));
         Assert.False(app.IsAway);
 
-        // And once only.
+        // And once only: nothing says it again after it went out.
         await Task.Delay(TimeSpan.FromMilliseconds(500), TestContext.Current.CancellationToken);
-        Assert.Single(Sent(sent));
-        never.SetResult();
+        Assert.Equal(2, Sent(sent).Count);
+        Assert.Equal(2, Volatile.Read(ref tries));
     }
 
     [Fact]
@@ -500,6 +481,35 @@ public sealed class GoodbyeTests : IDisposable
     }
 
     [Fact]
+    public async Task Over_the_ha_api_what_the_service_offers_is_not_lost_when_it_could_not_be_sent_in_time()
+    {
+        await using var homeAssistant = new MadeUpHomeAssistant(subscribed: "null");
+        using var log = new FileLog(Path.Combine(_folder, "ha-api-service-held.log"));
+        using var service = OnTheHaApi(
+            homeAssistant, CompanionRuntimeRole.Service, log, heartbeat: TimeSpan.FromMinutes(5), awayFor: TimeSpan.FromMinutes(5),
+            presencePatience: TimeSpan.FromMilliseconds(300));
+
+        static bool IsStatus(string message) =>
+            message.Contains("\"event_type\":\"hass_agent_service_update\"", StringComparison.Ordinal)
+            && message.Contains("\"online\":true", StringComparison.Ordinal);
+
+        service.Start();
+        Assert.Equal(1, await homeAssistant.SubscribedAsync(Patience));
+        Assert.Contains(await homeAssistant.ReceivedForAsync(Patience, until: IsStatus), IsStatus);
+
+        // Another send hangs on the socket, and Home Assistant asks the service to announce itself.
+        var held = await service.HaApi!.HoldSendsAsync();
+        await service.AnnounceOverWebSocketAsync();
+        // Its word did not go out, and waiting longer on this connection would not send it.
+        Assert.DoesNotContain(await homeAssistant.ReceivedForAsync(TimeSpan.FromMilliseconds(300)), IsStatus);
+        held.SetResult();
+
+        // The connection is made anew, and the new one starts with what the service offers.
+        Assert.Equal(2, await homeAssistant.SubscribedAsync(TimeSpan.FromSeconds(40)));
+        Assert.Contains(await homeAssistant.ReceivedForAsync(Patience, until: IsStatus), IsStatus);
+    }
+
+    [Fact]
     public async Task Over_the_ha_api_an_announcement_after_a_goodbye_does_not_say_that_the_pc_is_here()
     {
         await using var homeAssistant = new MadeUpHomeAssistant(subscribed: "null");
@@ -523,7 +533,8 @@ public sealed class GoodbyeTests : IDisposable
 
     /// <summary>A runtime on the HA API alone, talking to the made-up Home Assistant.</summary>
     private static MqttCompanionService OnTheHaApi(
-        MadeUpHomeAssistant homeAssistant, CompanionRuntimeRole role, FileLog log, TimeSpan heartbeat, TimeSpan awayFor)
+        MadeUpHomeAssistant homeAssistant, CompanionRuntimeRole role, FileLog log, TimeSpan heartbeat, TimeSpan awayFor,
+        TimeSpan? presencePatience = null)
     {
         var settings = new CompanionSettings { SerialNumber = Serial, HaApiUrl = homeAssistant.Address };
         settings.MqttEnabled = false;
@@ -537,7 +548,8 @@ public sealed class GoodbyeTests : IDisposable
             systemCommandService: null!, role, log)
         {
             WebSocketHeartbeat = heartbeat,
-            AwayFor = awayFor
+            AwayFor = awayFor,
+            PresenceSendPatience = presencePatience ?? TimeSpan.FromSeconds(5)
         };
 
         // An update check that has just been made: none goes out to GitHub from here.

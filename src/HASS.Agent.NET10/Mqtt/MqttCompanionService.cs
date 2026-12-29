@@ -84,6 +84,9 @@ internal sealed class MqttCompanionService : IDisposable
     private Task? _worker;
     private readonly SemaphoreSlim _restartLock = new(1, 1);
     private HaWebSocketService? _haWs;
+
+    /// <summary>The HA API connection of this runtime, for the tests that hold its sends back.</summary>
+    internal HaWebSocketService? HaApi => _haWs;
     private bool _isOnWebSocket;
     private string? _pendingUpdateCompletedFrom;
     private int _updateInstallInProgress;
@@ -1247,7 +1250,8 @@ internal sealed class MqttCompanionService : IDisposable
             _awayUntil = long.MinValue;
         }
 
-        // Waited for only as long as the caller has; said until it went out all the same.
+        // Waited for only as long as the caller has; said again all the same, for about half a
+        // minute. A connection that is still not there by then says "here" itself when it is made.
         var said = SayHereUntilSaidAsync(why, back);
         await Task.WhenAny(said, Task.Delay(patience)).ConfigureAwait(false);
     }
@@ -1347,9 +1351,10 @@ internal sealed class MqttCompanionService : IDisposable
     /// have <see cref="PresenceSendPatience"/>: whatever the transport, the turn is given back
     /// by then, so the next word is not kept waiting by this one. A send that is given up is a
     /// word that was not said (false), not the runtime stopping: nothing is thrown for it. The
-    /// connection it hung on is not left as it is: over the HA API the cancelled send closes
-    /// it, over MQTT a reconnect is asked for, and the runtime makes either anew and says
-    /// what is true then.
+    /// connection a send hung on is not left as it is: over the HA API a send that had begun
+    /// closes it when it is cancelled, over MQTT a reconnect is asked for, and the runtime
+    /// makes either anew and says what is true then. A send over the HA API that was still
+    /// waiting for the socket closes nothing: a caller whose word must not be lost sees to that.
     /// </summary>
     private async Task<bool> SendInTurnAsync(Func<CancellationToken, Task<bool>> send)
     {
@@ -1999,7 +2004,7 @@ internal sealed class MqttCompanionService : IDisposable
         {
             // What it offers goes out as ever; that it is here, not while a goodbye stands.
             var haApi = _haWs!;
-            await SendInTurnAsync(async limit =>
+            var said = await SendInTurnAsync(async limit =>
             {
                 using var either = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, limit);
                 await haApi.PublishServiceStatusAsync(new
@@ -2011,6 +2016,14 @@ internal sealed class MqttCompanionService : IDisposable
             });
             // The runtime stopping is still told to the caller; a send given up is not that.
             cancellationToken.ThrowIfCancellationRequested();
+            if (!said)
+            {
+                // Nothing says later what the service offers, so it is not left unsaid: the
+                // connection it could not be said on is given up, and the next one starts with it.
+                _log.Warning("The service could not tell Home Assistant in time what it offers; the connection is made anew.");
+                haApi.GiveUp("what the service offers could not be sent in time");
+            }
+
             return;
         }
 

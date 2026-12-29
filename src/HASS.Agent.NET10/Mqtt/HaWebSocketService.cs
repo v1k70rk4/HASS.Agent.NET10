@@ -1148,10 +1148,27 @@ internal sealed class HaWebSocketService : IDisposable
         }
     }
 
-    private void GiveUp(string reason)
+    /// <summary>
+    /// Ends this connection for the reason given: the receive loop stops, and whoever runs the
+    /// connection makes a new one. Also for a caller whose message could not be sent in time
+    /// and must not be lost: a new connection starts with what is true then.
+    /// </summary>
+    internal void GiveUp(string reason)
     {
         _givenUp = reason;
         _ws?.Abort();
+    }
+
+    /// <summary>
+    /// For tests: holds every send back until the returned task source is completed, as a send
+    /// that hangs on the socket holds back the ones after it.
+    /// </summary>
+    internal async Task<TaskCompletionSource> HoldSendsAsync()
+    {
+        await _sendLock.WaitAsync();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _ = release.Task.ContinueWith(_ => _sendLock.Release(), TaskScheduler.Default);
+        return release;
     }
 
     private int NextId() => Interlocked.Increment(ref _messageId);
