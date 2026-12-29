@@ -236,6 +236,41 @@ public sealed class GoodbyeTests : IDisposable
     }
 
     [Fact]
+    public async Task A_goodbye_that_waited_for_its_turn_while_the_pc_came_back_is_not_sent()
+    {
+        var sent = new List<(string Topic, string? Payload, bool Retain)>();
+        var first = new TaskCompletionSource();
+        var calls = 0;
+        // A heartbeat is on its way out and holds the turn; everything is taken note of as it comes.
+        var app = NewRuntime(
+            CompanionRuntimeRole.App,
+            sent,
+            outbox: (topic, payload, retain) =>
+            {
+                lock (sent)
+                {
+                    sent.Add((topic, payload, retain));
+                }
+
+                return Interlocked.Increment(ref calls) == 1 ? first.Task : Task.CompletedTask;
+            });
+        var heartbeat = app.PublishPresenceAsync(online: true);
+        await WaitFor(() => Sent(sent).Count == 1);
+
+        // The goodbye waits behind it, and the PC is back before its turn comes.
+        Assert.False(await app.SayGoodbyeAsync("The PC is going to sleep", TimeSpan.FromMilliseconds(50)));
+        await app.SayBackAsync("The PC woke up", TimeSpan.FromMilliseconds(50));
+        first.SetResult();
+        Assert.True(await heartbeat);
+
+        // The late goodbye is dropped: "away" is never on the broker, and the return is.
+        await WaitFor(() => Sent(sent).Count == 2);
+        await Task.Delay(TimeSpan.FromMilliseconds(300), TestContext.Current.CancellationToken);
+        Assert.Equal([(Availability, "online", true), (Availability, "online", true)], Sent(sent));
+        Assert.False(app.IsAway);
+    }
+
+    [Fact]
     public async Task A_return_is_not_said_again_once_a_newer_goodbye_stands()
     {
         var sent = new List<(string Topic, string? Payload, bool Retain)>();

@@ -1202,7 +1202,7 @@ internal sealed class MqttCompanionService : IDisposable
         _ = StillHereAfterAsync(goodbye);
         try
         {
-            var said = PublishPresenceAsync(online: false);
+            var said = PublishPresenceAsync(online: false, goodbye);
             if (await Task.WhenAny(said, Task.Delay(patience)).ConfigureAwait(false) != said)
             {
                 _log.Info($"{why}: Home Assistant could not be told in {patience.TotalSeconds:0.#} s that this PC is going away.");
@@ -1310,11 +1310,26 @@ internal sealed class MqttCompanionService : IDisposable
     /// goodbye stands. Every "here" of this side goes through this, also the one of a new
     /// connection and of an announcement.
     /// </summary>
-    internal Task<bool> PublishPresenceAsync(bool online) => SendInTurnAsync(async limit =>
+    /// <param name="goodbye">
+    /// For a goodbye: which one it is. One that waited for its turn while the PC came back, or
+    /// while a newer goodbye was said, is not sent any more: it would be the last word, and wrong.
+    /// </param>
+    internal Task<bool> PublishPresenceAsync(bool online, int? goodbye = null) => SendInTurnAsync(async limit =>
     {
         if (online && IsAway)
         {
             return false;
+        }
+
+        if (goodbye is { } said)
+        {
+            lock (_awayLock)
+            {
+                if (_goodbyes != said)
+                {
+                    return false;
+                }
+            }
         }
 
         if (_isOnWebSocket && _haWs is { IsConnected: true } haApi)
